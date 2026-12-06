@@ -85,13 +85,12 @@ Invoke-Step '字幕和口型' {
 }
 
 if ($config.platform -eq 'dy') {
-    Invoke-Step '抖音弹幕监听' {
-        $relay = Join-Path $PSScriptRoot 'DouyinBarrageGrab\WssBarrageServer.exe'
-        if (-not (Get-Process -Name WssBarrageServer -ErrorAction SilentlyContinue)) {
-            if (Test-Listening 8888) { throw '8888 端口已被其他程序占用。' }
-            Start-Process -FilePath $relay -WorkingDirectory (Split-Path -Parent $relay) -WindowStyle Normal
+    Invoke-Step 'DYDM 弹幕依赖' {
+        if ([string]$config.room_display_id -notmatch '^\s*(https://live\.douyin\.com/)?[0-9]+([/?#]\S*)?\s*$') {
+            throw '请填写抖音直播间号或 live.douyin.com 直播间链接。'
         }
-        Wait-Ready { Test-Listening 8888 } '弹幕监听未在 8888 端口启动。'
+        & $python -X utf8 (Join-Path $PSScriptRoot 'dydm_worker.py') --check
+        if ($LASTEXITCODE -ne 0) { throw 'DYDM 不可用，请按 README 安装。' }
     }
 }
 
@@ -113,7 +112,7 @@ if ($config.openai.api -eq 'http://127.0.0.1:4097/v1') {
 }
 
 Invoke-Step '主播主程序' {
-    if ($config.platform -eq 'dy' -and -not $results['抖音弹幕监听']) {
+    if ($config.platform -eq 'dy' -and -not $results['DYDM 弹幕依赖']) {
         throw '弹幕监听尚未就绪，请修复后重试。'
     }
     $apiPort = [int]$config.api_port

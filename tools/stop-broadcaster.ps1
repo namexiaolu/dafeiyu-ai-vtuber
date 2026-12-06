@@ -85,9 +85,6 @@ foreach ($label in $services.Keys) {
         $failures += $label
     }
 }
-if (-not (Close-DesktopApp '抖音弹幕监听' @('WssBarrageServer'))) {
-    $failures += '抖音弹幕监听'
-}
 
 if ($failures.Count) { exit 1 }
 if ($DryRun) { Write-Host '预演完成。' } else { Write-Host '下播清理完成。' }

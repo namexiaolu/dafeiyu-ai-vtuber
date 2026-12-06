@@ -1,5 +1,9 @@
-import websocket
 import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
 import traceback
 
 from utils.my_log import logger
@@ -16,18 +20,51 @@ def _gift_repeat_is_in_progress(data_json):
     return repeat_end in (0, False, "0", "false", "False")
 
 
+def _dydm_event(record):
+    """Translate DYDM fields to the existing Douyin interaction handler."""
+    kind = record["kind"]
+    name = record.get("user")
+    data = {"User": {"Nickname": name}}
+    if kind == "stats" and isinstance(record.get("viewer"), int):
+        online = record["viewer"]
+        return 6, {"OnlineUserCount": online, "Content": f"当前直播间人数 {online}"}
+    if not name:
+        return None
+    if kind == "chat" and record.get("content", "").strip():
+        return 1, {**data, "Content": record["content"]}
+    if kind == "like":
+        return 2, {**data, "Count": record.get("count", 0)}
+    if kind == "member":
+        return 3, data
+    if kind == "social" and record.get("action") in (1, 2):
+        return (4 if record["action"] == 1 else 8), data
+    if kind == "gift" and record.get("gift_name"):
+        return 5, {
+            **data,
+            "GiftName": record["gift_name"],
+            "RepeatEnd": record.get("repeat_end"),
+            "RepeatCount": record.get("repeat_count") or record.get("combo_count") or 1,
+        }
+    return None
+
+
+def _room_target(value):
+    text = str(value or "").strip()
+    match = re.fullmatch(r"(?:https://live\.douyin\.com/)?([0-9]+)(?:[/?#][^\s]*)?", text)
+    if match is None:
+        raise ValueError("请在抖音平台配置中填写直播间号或 live.douyin.com 直播间链接")
+    return match[1]
+
+
 def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
     global config
     config = new_config
 
-    def on_message(ws, message):
+    def on_message(event):
         global config, config_path
-        
-        message_json = json.loads(message)
-        # logger.debug(message_json)
-        if "Type" in message_json:
-            type = message_json["Type"]
-            data_json = json.loads(message_json["Data"])
+
+        if event is not None:
+            type, data_json = event
 
             if type == 1:
                 # 闲时计数清零
@@ -189,41 +226,45 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
 
                 pass
 
-    def on_error(ws, error):
-        logger.error(f"Error:{error}")
-
-    def on_close(ws, close_status_code, close_msg):
-        logger.debug("WebSocket connection closed")
-
-    def on_open(ws):
-        logger.debug("WebSocket connection established")
-
     try:
-        # WebSocket连接URL
-        ws_url = "ws://127.0.0.1:8888"
-
-        logger.info(f"监听地址：{ws_url}")
-
-        # 不设置日志等级
-        websocket.enableTrace(False)
-        # 创建WebSocket连接
-        ws = websocket.WebSocketApp(
-            ws_url,
-            on_message=on_message,
-            on_error=on_error,
-            on_close=on_close,
-            on_open=on_open,
-        )
-
-        # 运行WebSocket连接
-        ws.run_forever()
-    except KeyboardInterrupt:
-        logger.warning("程序被强行退出")
-    finally:
-        logger.warning(
-            "关闭ws连接...请确认您是否启动了抖音弹幕监听程序，ws服务正常运行！\n监听程序启动成功后，请重新运行程序进行对接使用！"
-        )
-        # os._exit(0)
-
-    # 等待子线程结束
-    schedule_thread.join()
+        target = _room_target(config.get("room_display_id"))
+    except ValueError as error:
+        logger.error(str(error))
+        return
+    worker = Path(__file__).resolve().parents[2] / "tools" / "dydm_worker.py"
+    command = [sys.executable, "-X", "utf8", str(worker)]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if subprocess.run([*command, "--check"], creationflags=flags).returncode:
+        logger.error("DYDM 不可用，请检查 .venv/DYDM 和平台依赖")
+        return
+    logger.info(f"DYDM 正在监听抖音房间 {target}")
+    previous_status = None
+    labels = {
+        "connected": "已连接直播间，正在接收事件",
+        "offline": "直播间未开播或已结束，等待重连",
+        "unavailable": "暂未取得房间信息，等待重试",
+        "retry": "请求失败，等待重试",
+    }
+    while True:
+        with subprocess.Popen(
+            [*command, target], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, encoding="utf-8", creationflags=flags,
+        ) as child:
+            try:
+                for line in child.stdout:
+                    try:
+                        record = json.loads(line)
+                        if record["kind"] == "status":
+                            status = record["state"]
+                            if status != previous_status:
+                                logger.info(f"DYDM 房间 {target}：{labels[status]}")
+                                previous_status = status
+                        else:
+                            on_message(_dydm_event(record))
+                    except (KeyError, TypeError, ValueError, AttributeError) as error:
+                        logger.warning(f"跳过无法处理的 DYDM 事件（{type(error).__name__}）")
+            finally:
+                child.stdin.close()
+        logger.warning("DYDM 进程已退出，5 秒后重新启动")
+        previous_status = None
+        time.sleep(5)

@@ -25,7 +25,7 @@
 ## 运行流程
 
 ```text
-抖音直播间弹幕 → 弹幕监听程序 (8888) → 主程序 → 大模型回答 → Fish Audio 配音 → 电脑播放
+抖音直播间弹幕 → 主程序中的 DYDM 监听 → 大模型回答 → 配音 → 电脑播放
                                                               ↓
                        OBS 浏览器来源：海底场景 + Live2D + 字幕 + 口型 → 虚拟摄像头 → 抖音直播伴侣
 ```
@@ -42,10 +42,22 @@ python -m venv .venv
 装好后还需要准备三样东西，下载地址和放置位置都写在[使用说明](docs/大肥鱼定制版使用说明.md)里：
 
 1. **大肥鱼 Live2D 模型**：放到 `Live2D/live2d-model/大肥鱼/`。
-2. **抖音弹幕监听程序**：放到 `tools/DouyinBarrageGrab/`。
+2. **DYDM**：按下方命令安装并在后台填写直播间号或 `https://live.douyin.com/房间号`。
 3. **两个 Key**：智谱大模型的 Key，以及 Fish Audio 的 Key。
 
 然后双击 `启动WebUI管理后台.bat`，在浏览器打开 http://127.0.0.1:8081 填好 Key，点右下角「操作 → 一键运行」。
+
+### DYDM 弹幕监听
+
+抖音平台 `dy` 会在主播进程启动时读取 `room_display_id`。房间暂不可用时每 10 秒重试，连接状态写在主播日志里。
+
+```powershell
+git clone https://github.com/YYY887/DYDM.git .venv/DYDM
+git -C .venv/DYDM checkout --detach 16c04ef87631cac64812b6789628c1b5e5e28577
+.venv/Scripts/python.exe -X utf8 tools/dydm_worker.py --check
+```
+
+DYDM 使用项目环境的 `requests` 和 `brotli`，二者已在 `core+platform.lock.txt` 中。
 
 ## 仓库里不含的东西
 
@@ -60,5 +72,5 @@ API Key、大肥鱼模型、弹幕监听程序、歌曲文件都不在仓库里�
 - 本项目基于 [Ikaros-521/AI-Vtuber（Luna AI）](https://github.com/Ikaros-521/AI-Vtuber) 二次开发。上游的完整功能、各平台和模型的对接说明请到原仓库查看。上游作者声明：个人使用免费，商用需联系作者授权。
 - 代码沿用 GPL-3.0 许可，详见 [LICENSE](LICENSE)。
 - 大肥鱼 Live2D 模型来自 [xkk6663/dsh-live2d-mao](https://github.com/xkk6663/dsh-live2d-mao)，模型作者 @Mao绒绒家园，**非商业使用，禁止盗用与出售**。
-- 抖音弹幕监听使用 [dy-barrage-grab](https://gitee.com/haodong108/dy-barrage-grab)，遵循其自身的免责声明。
+- 抖音弹幕监听使用单独安装的 [YYY887/DYDM](https://github.com/YYY887/DYDM)。
 - 使用 AI 虚拟主播直播时，请遵守平台规则：明确标识 AI 生成内容，开播期间有真人值守，可以随时接管和互动。

@@ -101,14 +101,17 @@ def main():
     js = ROOT / "Live2D" / "js" / "model_name.js"
     if js.exists() and name and name not in js.read_text("utf-8", "replace"):
         warn(f"Live2D/js/model_name.js 里的模型名和配置（{name}）不一致", "两处要改成同一个模型名")
-    exe = ROOT / "tools" / "DouyinBarrageGrab" / "WssBarrageServer.exe"
-    ok("弹幕监听程序已就位") if exe.exists() else fail("找不到 tools/DouyinBarrageGrab/WssBarrageServer.exe", "按教程第四步下载 Release 包并解压到 tools/DouyinBarrageGrab/")
+    if c.get("platform") == "dy":
+        checkout = ROOT / ".venv" / "DYDM"
+        if all((checkout / name).is_file() for name in ("client.py", "proto.py")):
+            ok("DYDM 弹幕监听已就位")
+        else:
+            fail("找不到 .venv/DYDM", "按 README 安装 DYDM")
     songs = list((ROOT / "song").glob("*.mp3")) if (ROOT / "song").exists() else []
     ok(f"本地歌曲 {len(songs)} 首（没有也行，点歌会去网易云搜）")
 
     print("== 4. 服务（开播前全部启动后再看这一节）")
-    svc = [(8888, "弹幕监听", "以管理员身份运行 tools\\DouyinBarrageGrab\\WssBarrageServer.exe"),
-           (8081, "管理后台", "双击 启动WebUI管理后台.bat"),
+    svc = [(8081, "管理后台", "双击 启动WebUI管理后台.bat"),
            (8082, "主程序", "后台右下角「操作」→「一键运行」"),
            (12345, "Live2D 画面", "主程序启动后自动提供；没有的话检查 Live2D 是否启用"),
            (5500, "字幕服务", "双击 启动字幕和口型.bat")]
