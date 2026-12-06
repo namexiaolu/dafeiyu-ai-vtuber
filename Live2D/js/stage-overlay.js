@@ -1,4 +1,4 @@
-/* 舞台叠加层：思考气泡 + 鼓掌特效 + 思考姿态。
+/* 舞台叠加层：思考气泡、弹幕特效和角色姿态。
  *
  * 信号来源是 5500 的字幕服务（/state 轮询），不申请麦克风、不额外播放音频：
  *   thinking      —— 核心开始跑 LLM 时置位，出结果后清除，服务端 25 秒自动失效
@@ -11,7 +11,15 @@
   const API = 'http://127.0.0.1:5500/state';
   const POSES = { thinking: { angleZ: 13, eyeY: 0.85, eyeX: 0.3, browY: 0.9 } };
   const THINK_TEXTS = ['让我想想…', '本鱼在翻了…', '稍等，正在组织语言', '这个问题有点意思', '嗯……容我想想'];
-  const CLAP_EMOJI = ['👏', '✨', '💙', '🐟', '🎉', '👏'];
+  const EFFECTS = new Map([
+    ['clap', { gesture: 'bounce', icon: '👏', particles: ['👏', '✨', '💙', '🐟', '🎉'] }],
+    ['wave', { gesture: 'wave', icon: '👋', particles: ['👋', '✨'] }],
+    ['heart', { gesture: 'tilt', icon: '💙', particles: ['💙', '💖', '✨'] }],
+    ['sleepy', { gesture: 'sleepy', icon: '💤', particles: ['💤', '🌙'] }],
+    ['nod', { gesture: 'nod', icon: '👍', particles: ['👍', '✨'] }],
+    ['shake', { gesture: 'shake', icon: '🙅', particles: ['💫', '✨'] }],
+    ['surprise', { gesture: 'recoil', icon: '❗', particles: ['❗', '✨'] }],
+  ]);
 
   // 水印部件（cdi3.json 里的 Parts）：Part46「水印.png」、Part45「水印2.png」
   const stage = document.getElementById('stage');
@@ -42,7 +50,7 @@
   .so-fx{position:absolute;font-size:64px;line-height:1;animation:so-fly 3.6s ease-out forwards;will-change:transform,opacity}
   @keyframes so-fly{0%{opacity:0;transform:translateY(24px) scale(.5) rotate(0deg)}
     18%{opacity:1}100%{opacity:0;transform:translateY(-320px) scale(1.15) rotate(var(--rot))}}
-  .so-clap{position:absolute;left:50%;top:27%;font-size:120px;line-height:1;
+  .so-emote{position:absolute;left:50%;top:27%;font-size:120px;line-height:1;
     transform:translate(-50%,-50%) scale(.3);opacity:0;animation:so-pop 3.2s ease-out forwards}
   @keyframes so-pop{0%{opacity:0;transform:translate(-50%,-50%) scale(.3) rotate(-8deg)}
     22%{opacity:1;transform:translate(-50%,-50%) scale(1.12) rotate(4deg)}
@@ -92,6 +100,9 @@
     recoil: { dur: 0.8, curves: { bodyZ:  [[0, 0], [0.3, 9], [1, 0]],
                                   angleY: [[0, 0], [0.3, -6], [1, 0]],
                                   browY:  [[0, 0], [0.3, 0.9], [1, 0]] } },
+    wave:   { dur: 1.8, curves: { angleZ: [[0, 0], [0.24, 11], [0.5, -8], [0.74, 7], [1, 0]] } },
+    sleepy: { dur: 2.7, curves: { angleY: [[0, 0], [0.36, -9], [0.72, -8], [1, 0]],
+                                  eyeY: [[0, 0], [0.36, -0.6], [0.72, -0.6], [1, 0]] } },
   };
 
   let activeGesture = null;
@@ -176,20 +187,21 @@
       playGesture(name.slice(8));
       return;
     }
-    if (name === 'clap') {
+    const effect = EFFECTS.get(name);
+    if (effect) {
       // 只做参数手势，不切表情：模型靠「13 水印消除」表情遮住围裙上的
       // 作者水印和署名，一旦切换到别的表情就会把那段字露到直播间里。
-      playGesture('bounce');
+      playGesture(effect.gesture);
       const big = document.createElement('div');
-      big.className = 'so-clap';
-      big.textContent = '👏';
+      big.className = 'so-emote';
+      big.textContent = effect.icon;
       layer.appendChild(big);
       setTimeout(() => big.remove(), 3400);
 
       for (let i = 0; i < 14; i += 1) {
         const span = document.createElement('span');
         span.className = 'so-fx';
-        span.textContent = CLAP_EMOJI[Math.floor(Math.random() * CLAP_EMOJI.length)];
+        span.textContent = effect.particles[Math.floor(Math.random() * effect.particles.length)];
         span.style.left = (8 + Math.random() * 84) + '%';
         span.style.top = (52 + Math.random() * 30) + '%';
         span.style.fontSize = (36 + Math.random() * 40).toFixed(0) + 'px';
@@ -217,13 +229,13 @@
       const seq = Number(data.effect_seq) || 0;
       if (lastEffectSeq === null) {
         lastEffectSeq = seq;                      // 初次加载不补播历史事件
-      } else if (seq > lastEffectSeq) {
+      } else if (seq !== lastEffectSeq) {
         lastEffectSeq = seq;
         if (Date.now() / 1000 - Number(data.effect_at || 0) < 12) playEffect(data.effect);
       }
       // 空闲时随机来个小动作，别老一个姿势（20~45 秒一次）
       if (!window.__soNextGestureAt) window.__soNextGestureAt = Date.now() + 20000 + Math.random() * 25000;
-      if (Date.now() > window.__soNextGestureAt && !thinking) {
+      if (Date.now() > window.__soNextGestureAt && !thinking && !activeGesture) {
         const pool = ['tilt', 'look', 'nod'];
         playGesture(pool[Math.floor(Math.random() * pool.length)]);
         window.__soNextGestureAt = Date.now() + 20000 + Math.random() * 25000;

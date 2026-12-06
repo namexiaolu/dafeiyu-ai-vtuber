@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 
 SET CONDA_PATH=.\Miniconda3
 

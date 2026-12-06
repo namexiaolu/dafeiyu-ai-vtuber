@@ -1,27 +1,28 @@
 @echo off
+chcp 65001 >nul
 
-rem »ñÈ¡µ±Ç°ÏµÍ³ÓÃ»§µÄÓÃ»§Ãû
+rem èŽ·å–å½“å‰ç³»ç»Ÿç”¨æˆ·çš„ç”¨æˆ·å
 for /f %%i in ('whoami') do set "USERNAME=%%i"
 
-rem Èç¹ûÎÞ·¨»ñÈ¡ÓÃ»§Ãû£¬ÔòÄ¬ÈÏÊ¹ÓÃ "Administrator"
+rem å¦‚æžœæ— æ³•èŽ·å–ç”¨æˆ·åï¼Œåˆ™é»˜è®¤ä½¿ç”¨ "Administrator"
 if "%USERNAME%"=="" set "USERNAME=Administrator"
 
-rem ÉèÖÃ Conda ÅäÖÃÎÄ¼þÂ·¾¶
+rem è®¾ç½® Conda é…ç½®æ–‡ä»¶è·¯å¾„
 set "CONDARC_PATH=C:\Users\%USERNAME%\.condarc"
 
-rem ¼ì²éÅäÖÃÎÄ¼þÊÇ·ñÒÑ´æÔÚ
+rem æ£€æŸ¥é…ç½®æ–‡ä»¶æ˜¯å¦å·²å­˜åœ¨
 if exist "!CONDARC_PATH!" (
-    echo Conda ÅäÖÃÎÄ¼þÒÑ´æÔÚ£¬ÎÞÐè³õÊ¼»¯¡£
+    echo Conda é…ç½®æ–‡ä»¶å·²å­˜åœ¨ï¼Œæ— éœ€åˆå§‹åŒ–ã€‚
     exit /b
 )
 
-rem ´´½¨ Conda ÅäÖÃÎÄ¼þ
-echo ´´½¨ Conda ÅäÖÃÎÄ¼þ...
+rem åˆ›å»º Conda é…ç½®æ–‡ä»¶
+echo åˆ›å»º Conda é…ç½®æ–‡ä»¶...
 echo channels: > "!CONDARC_PATH!"
 echo   - defaults >> "!CONDARC_PATH!"
 
-rem ³õÊ¼»¯ Conda
-echo ³õÊ¼»¯ Conda...
+rem åˆå§‹åŒ– Conda
+echo åˆå§‹åŒ– Conda...
 conda init
 
-echo Conda ÅäÖÃÎÄ¼þ³õÊ¼»¯Íê³É¡£
+echo Conda é…ç½®æ–‡ä»¶åˆå§‹åŒ–å®Œæˆã€‚

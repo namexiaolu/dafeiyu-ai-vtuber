@@ -1,5 +1,5 @@
 @echo off
-chcp 65001
+chcp 65001 >nul
 color 0a
 set CONDA=%~dp0\Miniconda3\condabin\conda.bat
 call %CONDA% config --add channels conda-forge

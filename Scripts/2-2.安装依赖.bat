@@ -1,5 +1,5 @@
 @echo off
-chcp 65001
+chcp 65001 >nul
 
 Miniconda3\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 Miniconda3\python.exe -m pip install -r requirements.txt -i https://pypi.python.org/simple/

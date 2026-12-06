@@ -33,7 +33,7 @@
 ## 快速开始
 
 ```bat
-git clone https://github.com/zbsdsb/dafeiyu-ai-vtuber.git
+git clone https://github.com/namexiaolu/dafeiyu-ai-vtuber.git
 cd dafeiyu-ai-vtuber
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements\core+platform.lock.txt -i https://pypi.tuna.tsinghua.edu.cn/simple

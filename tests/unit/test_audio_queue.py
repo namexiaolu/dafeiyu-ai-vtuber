@@ -11,7 +11,8 @@ from utils import my_global
 from utils.audio import Audio
 
 CONFIG = {
-    "play_audio": {"out_path": "out", "player": "pygame", "enable": True},
+    "audio_synthesis_type": "edge-tts",
+    "play_audio": {"out_path": "out", "player": "pygame", "enable": True, "text_split_enable": True},
     "filter": {
         "priority_mapping": {"gift": 10, "comment": 5, "reread": 3, "schedule": 10},
         "message_queue_max_len": 5,
@@ -63,6 +64,40 @@ def test_equal_priority_keeps_arrival_order(audio):
     audio.data_priority_insert("等待合成消息", msg("schedule", "同级的定时任务"))
 
     assert [m["content"] for m in Audio.message_queue] == ["先到的礼物", "同级的定时任务"]
+
+
+def test_full_replies_are_queued_as_single_items_in_order(audio):
+    replies = ["你好！欢迎你。", "第二条。接着放。", "第三条。"]
+    for reply in replies:
+        audio.audio_synthesis({"type": "comment", "content": reply, "whole_reply": True})
+
+    assert [message["content"] for message in Audio.message_queue] == replies
+
+
+def test_song_queue_snapshot_keeps_current_requester_and_only_the_next_three(audio, monkeypatch):
+    def song(name, viewer, **extra):
+        return {"type": "song", "voice_path": name, "requested_by": viewer, **extra}
+
+    monkeypatch.setattr(Audio, "current_song", song("private/resume_01.mp3", "甲", lyric_stem="起风了"))
+    monkeypatch.setattr(Audio, "song_queue", [song("private/晴天.mp3", "乙"), song("private/告白气球.mp3", "丙")])
+    audio.voice_tmp_path_queue.append(song("private/海阔天空.mp3", "丁"))
+    audio.message_queue.append(song("private/排在更后.mp3", "戊"))
+    audio.message_queue.append(msg("comment", "普通回复"))
+
+    assert audio.get_song_queue() == {
+        "current": {"title": "起风了", "requested_by": "甲"},
+        "upcoming": [
+            {"title": "晴天", "requested_by": "乙"},
+            {"title": "告白气球", "requested_by": "丙"},
+            {"title": "海阔天空", "requested_by": "丁"},
+        ],
+    }
+
+    Audio.current_song = None
+    Audio.song_queue.clear()
+    audio.voice_tmp_path_queue.clear()
+    audio.message_queue.clear()
+    assert audio.get_song_queue() == {"current": None, "upcoming": []}
 
 
 def test_full_queue_discards_the_new_coming(audio):

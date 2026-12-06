@@ -70,7 +70,10 @@ class Audio:
     song_queue_lock = threading.Lock()
     song_queue_cond = threading.Condition(song_queue_lock)
     song_playing = False            # 点歌 channel 正在放歌
+    current_song = None
+    current_normal_song = None
     normal_playing_song = False     # 旧路径（关掉同时播）：mixer_normal 正在放歌
+    normal_playing_voice = False
     song_stop_epoch = 0             # 取消点歌/打断时 +1，正在放的歌看到变了就淡出结束
     last_speech_at = -1e9           # 最近一次检测到人声的时刻（给歌词字幕让路用）
 
@@ -80,6 +83,8 @@ class Audio:
 
         不看待合成队列：等 Fish 合成要 2~4 秒，那段时间音乐该继续响着。
         """
+        if Audio.normal_playing_voice:
+            return True
         try:
             if (Audio.mixer_normal is not None and Audio.mixer_normal.get_busy()
                     and not Audio.normal_playing_song):
@@ -349,6 +354,8 @@ class Audio:
 
                     if message["content"] != "":
                         await self.metahuman_stream_api(message['content'])
+                elif message.get("whole_reply"):
+                    await asyncio.wait_for(self.my_play_voice(message), timeout=30)
                 else:
                     # 合成音频并插入待播放队列
                     await self.my_play_voice(message)
@@ -360,6 +367,8 @@ class Audio:
 
                 # 加个延时 降低点edge-tts的压力
                 # await asyncio.sleep(0.5)
+            except asyncio.TimeoutError:
+                logger.warning("回复语音合成超时，继续处理下一条")
             except Exception as e:
                 logger.error(traceback.format_exc())
 
@@ -747,6 +756,12 @@ class Audio:
             if message['type'] == "song":
                 # 拼接json数据，存入队列
                 data_json = build_playback(message, message['content'])
+                data_json["requested_by"] = message["username"]
+                if message.get("skip_online_lyrics"):
+                    data_json["skip_online_lyrics"] = True
+                if self.config.get("play_audio", "enable") and self._song_overlap_wanted(data_json):
+                    self._enqueue_song(data_json)
+                    return
 
                 # 是否开启了音频播放 
                 if self.config.get("play_audio", "enable"):
@@ -801,7 +816,7 @@ class Audio:
                 return
 
             # 是否语句切分
-            if self.config.get("play_audio", "text_split_enable"):
+            if self.config.get("play_audio", "text_split_enable") and not message.get("whole_reply"):
                 sentences = self.common.split_sentences(message['content'])
                 for s in sentences:
                     message_copy = deepcopy(message)  # 创建 message 的副本
@@ -1391,6 +1406,10 @@ class Audio:
                     if self._song_overlap_wanted(data_json):
                         self._enqueue_song(data_json)
                         continue
+                    Audio.normal_playing_voice = data_json.get("type") != "song"
+                    if not Audio.normal_playing_voice:
+                        with Audio.song_queue_lock:
+                            Audio.current_normal_song = data_json
 
                     # 如果文案标志位为2，则说明在播放中，需要暂停
                     if Audio.copywriting_play_flag == 2:
@@ -1525,6 +1544,7 @@ class Audio:
                                 lyric_stop = None
                                 if (
                                     data_json.get("type") == "song"
+                                    and not data_json.get("skip_online_lyrics")
                                     and (self.config.get("choose_song") or {}).get("show_lyrics", True)
                                     and self.config.get("web_captions_printer", "enable")
                                 ):
@@ -1600,6 +1620,9 @@ class Audio:
                     logger.error(traceback.format_exc())
                 finally:
                     Audio.normal_playing_song = False
+                    Audio.normal_playing_voice = False
+                    with Audio.song_queue_lock:
+                        Audio.current_normal_song = None
                     # 恢复文案这一步必须放在 finally。两条流各占一个 channel 之后，
                     # 文案被暂停时 get_busy() 仍为真，文案线程会一直在 while 里等，
                     # 录音闸门也跟着一直关着；以前共用一条 music 流时"暂停"会被当成
@@ -1629,6 +1652,28 @@ class Audio:
         with Audio.song_queue_lock:
             Audio.song_queue.append(data_json)
             Audio.song_queue_cond.notify()
+
+    def get_song_queue(self):
+        with Audio.song_queue_lock:
+            current = Audio.current_song or Audio.current_normal_song
+            pending = list(Audio.song_queue)
+        for queue, lock in (
+            (Audio.voice_tmp_path_queue, Audio.voice_tmp_path_queue_lock),
+            (Audio.message_queue, Audio.message_queue_lock),
+        ):
+            with lock:
+                pending.extend(item for item in queue if item.get("type") == "song")
+
+        def song_info(item):
+            return {
+                "title": item.get("lyric_stem") or self._song_title(item["voice_path"]),
+                "requested_by": item.get("requested_by") or "",
+            }
+
+        return {
+            "current": song_info(current) if current else None,
+            "upcoming": [song_info(item) for item in pending[:3]],
+        }
 
     def _stop_song(self, fade_ms):
         """取消点歌/打断：清掉等着的歌，正在放的那首淡出结束且不再续播。"""
@@ -1664,7 +1709,12 @@ class Audio:
                     while not Audio.song_queue:
                         Audio.song_queue_cond.wait()
                     item = Audio.song_queue.pop(0)
-                self._play_song(item)
+                    Audio.current_song = item
+                try:
+                    self._play_song(item)
+                finally:
+                    with Audio.song_queue_lock:
+                        Audio.current_song = None
             except Exception:
                 logger.error(traceback.format_exc())
                 Audio.song_playing = False
@@ -1697,20 +1747,23 @@ class Audio:
             if cfg.get("show_title", True) and not resumed:
                 self._send_song_caption(f"♪ {stem}")
 
+            started = time.monotonic()
+            ducked = Audio.speech_active() or started - Audio.last_speech_at < release_seconds
+            level = duck_ratio if ducked else 1.0
             stream.load(path)
+            stream.init()
+            stream.set_volume(level)
             stream.play()
-            stream.set_volume(1.0)
             started = time.monotonic()
 
-            if cfg.get("show_lyrics", True) and self.config.get("web_captions_printer", "enable"):
+            if (not data_json.get("skip_online_lyrics") and cfg.get("show_lyrics", True)
+                    and self.config.get("web_captions_printer", "enable")):
                 threading.Thread(
                     target=self._run_lyric_display,
                     args=(stem, path, float(data_json.get("song_offset", 0.0)), resumed, lyric_stop, started),
                     daemon=True, name="song-lyrics",
                 ).start()
 
-            level = 1.0
-            ducked = False
             while stream.get_busy():
                 time.sleep(0.1)
                 now = time.monotonic()
@@ -1728,7 +1781,7 @@ class Audio:
                 if want_duck != ducked:
                     ducked = want_duck
                     logger.info(f"[点歌] {'她在说话，音乐压到 %d%%' % int(duck_ratio * 100) if ducked else '说完了，音乐恢复'}")
-                new_level = duck_step(level, duck_ratio if ducked else 1.0)
+                new_level = duck_ratio if ducked else duck_step(level, 1.0)
                 if new_level != level:
                     level = new_level
                     stream.set_volume(level)
@@ -1910,6 +1963,8 @@ class Audio:
                     "temp_file": True,
                     # 歌词继续跟着原歌的时间轴：续播段的起点 = 上一段起点 + 本段切掉的秒数
                     "lyric_stem": data_json.get("lyric_stem"),
+                    "skip_online_lyrics": data_json.get("skip_online_lyrics", False),
+                    "requested_by": data_json.get("requested_by"),
                     "song_offset": float(data_json.get("song_offset", 0.0)) + start_ms / 1000.0,
                 })
                 new_path = None

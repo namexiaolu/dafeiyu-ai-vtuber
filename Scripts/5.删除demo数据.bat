@@ -1,5 +1,5 @@
 @echo off
-chcp 65001 > nul 2>&1
+chcp 65001 >nul
 
 REM 设置文件列表，可以包含多个文件路径和文件夹路径，每个路径用空格分隔
 set "file_list="

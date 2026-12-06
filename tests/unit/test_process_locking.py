@@ -47,6 +47,24 @@ def test_a_slow_handler_does_not_block_ingestion(configure, monkeypatch):
 
     # 旧实现里这里会等到 handler 结束（几十秒），因为它和 process_data 是同一把锁
     assert waited < 0.5
+    assert handle.timers["comment"].last_data == [{"content": "2"}]
+
+
+def test_failure_does_not_drop_the_rest_of_the_batch(configure, monkeypatch):
+    handle = configure(_cfg("comment"))
+    seen = []
+
+    def on_comment(data):
+        seen.append(data["content"])
+        if data["content"] == "b":
+            raise RuntimeError("llm down")
+
+    monkeypatch.setattr(handle, "comment_handle", on_comment)
+    for text in ("a", "b", "c"):
+        handle.process_data({"content": text}, "comment")
+
+    handle.process_last_data("comment")
+    assert seen == ["a", "b", "c"]
 
 
 def test_handlers_stay_serialized_across_flags(configure, monkeypatch):

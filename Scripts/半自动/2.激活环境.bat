@@ -1,5 +1,5 @@
 @echo off
-chcp 65001
+chcp 65001 >nul
 call conda activate ai_vtb
 @REM call conda config --add channels https://repo.anaconda.com/pkgs/main
 @REM call conda config --add channels https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/free/

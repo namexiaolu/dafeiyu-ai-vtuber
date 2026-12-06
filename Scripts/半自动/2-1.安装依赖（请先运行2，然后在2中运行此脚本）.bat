@@ -1,5 +1,5 @@
 @echo off
-chcp 65001
+chcp 65001 >nul
 
 pip install -r requirements_bilibili.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 pip install -r requirements_dy.txt -i https://pypi.tuna.tsinghua.edu.cn/simple

@@ -34,4 +34,6 @@ class GiftBlessings:
             "愿你一路遇见温柔，心里有光，生活里有值得期待的小惊喜。",
         )
         index = hashlib.sha256((username + str(int(now // max(1, cooldown)))).encode()).digest()[0] % len(wishes)
-        return True, f"谢谢{username}的小心心。{username}，{wishes[index]}"
+        count = max(1, int(data.get("num") or 1))
+        gift_thanks = f"送来的{count}个小心心"
+        return True, f"谢谢{username}{gift_thanks}。{username}，{wishes[index]}"

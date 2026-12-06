@@ -62,6 +62,16 @@ def test_speech_ducks_volume_without_pausing():
     assert player.stream.volume == pytest.approx(0.4 * 0.5)
 
 
+def test_next_bgm_starts_with_ducked_volume(monkeypatch):
+    player, _ = make(speech=True, song=False)
+    player.stream.busy = False
+    starting_levels = []
+    monkeypatch.setattr(player, "_play_next", lambda cfg: starting_levels.append(cfg["volume"] * player._level))
+
+    player._tick()
+    assert starting_levels == [pytest.approx(0.2)]
+
+
 def test_song_pauses_bgm_completely():
     player, state = make(speech=False, song=True)
     player._tick()

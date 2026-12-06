@@ -282,6 +282,10 @@ def start_server():
                     logger.error(f"callback处理失败！{e}")
                     return CommonResult(code=-1, message=f"callback处理失败！{e}")
 
+            @app.get("/song_queue")
+            async def song_queue():
+                return my_handle.audio.get_song_queue()
+
             # 获取系统信息接口
             @app.get("/get_sys_info")
             async def get_sys_info():
@@ -311,7 +315,7 @@ def start_server():
                     from fastapi.staticfiles import StaticFiles
                     app.mount(tmp['url_path'], StaticFiles(directory=tmp['local_dir']), name=tmp['local_dir'])
                     
-            uvicorn.run(app, host="0.0.0.0", port=config.get("api_port"))
+            uvicorn.run(app, host=config.get("api_ip"), port=config.get("api_port"))
             #uvicorn.run(app, host="0.0.0.0", port=config.get("api_port"), ssl_certfile="F:\\FunASR_WS\\cert.pem", ssl_keyfile="F:\\FunASR_WS\\key.pem")
 
         # HTTP API线程并启动
@@ -1630,6 +1634,14 @@ def exit_handler(signum, frame):
 
 
 if __name__ == "__main__":
+    if os.name == "nt":
+        from utils.obs_audio_window import acquire_broadcaster_lock
+
+        broadcaster_lock = acquire_broadcaster_lock()
+        if broadcaster_lock is None:
+            logger.warning("主播主程序已在运行，请先停止现有实例。")
+            raise SystemExit(1)
+
     common = Common()
     config = Config(config_path)
     # 日志文件路径
@@ -1654,5 +1666,12 @@ if __name__ == "__main__":
     # 信号特殊处理
     signal.signal(signal.SIGINT, exit_handler)
     signal.signal(signal.SIGTERM, exit_handler)
+
+    if os.name == "nt":
+        from utils.obs_audio_window import show_obs_audio_window
+
+        threading.Thread(
+            target=show_obs_audio_window, args=(logger,), daemon=True, name="obs-audio-window"
+        ).start()
 
     start_server()

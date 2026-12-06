@@ -146,6 +146,7 @@ class BGMPlayer:
                 self._ramp_to(cfg, target, 8, 0.1)
 
         if not self.stream.get_busy():
+            self._level = target
             if self._current is not None:
                 logger.info(f"[BGM] 播完：{self._current}")
                 self._current = None

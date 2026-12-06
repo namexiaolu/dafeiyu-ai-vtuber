@@ -1,5 +1,5 @@
 @echo off
-chcp 65001
+chcp 65001 >nul
 where git > nul 2>&1
 if %errorlevel% neq 0 (
     echo Git 命令没找到，请先安装git客户端.
@@ -7,7 +7,11 @@ if %errorlevel% neq 0 (
     exit /b
 )
 
-git fetch --all
-git reset --hard origin/main
-echo 拉取完毕（如果没报错的话）.
+git pull --ff-only origin dafeiyu
+if errorlevel 1 (
+    echo 更新失败，请检查上方 Git 提示。
+    pause
+    exit /b 1
+)
+echo 更新完毕。
 pause

@@ -20,10 +20,40 @@ from .gpt_model.gpt import GPT_MODEL
 from .my_log import logger
 from . import alarm
 from .message import build as build_message
+from .singing import SingingError, cover_path, generate_cover
 from .db import SQLiteDB
 from .my_translate import My_Translate
 
 from .luoxi_project.live_comment_assistant import send_msg_to_live_comment_assistant
+
+
+def _parenthetical_spans(text):
+    """Yield outer parenthesis spans and mark a still-open span during streaming."""
+    depth = 0
+    for match in re.finditer(r"[()（）]", text):
+        if match.group() in "(（":
+            if depth == 0:
+                start = match.start()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                yield start, match.end()
+
+    if depth:
+        yield start, None
+
+
+def _speech_reply_text(text):
+    parts = []
+    offset = 0
+    for start, end in _parenthetical_spans(text):
+        if end is None:
+            break
+        parts.append(text[offset:start])
+        offset = end
+    parts.append(text[offset:])
+    return "".join(parts).strip()
 
 
 r"""
@@ -99,6 +129,8 @@ class My_handle(metaclass=SingletonMeta):
     entrance_llm_times = deque()
     entrance_llm_lock = threading.Lock()
     entrance_llm_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="entrance-llm")
+    singing_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="diffsinger")
+    singing_slot = threading.Lock()
 
     def __init__(self, config_path):
         logger.info("初始化My_handle...")
@@ -656,6 +688,12 @@ class My_handle(metaclass=SingletonMeta):
 
         """
 
+        if data_json.get("type") in ("comment", "talk") and data_json.get("content"):
+            speech = _speech_reply_text(data_json["content"])
+            if not speech:
+                return
+            data_json = {**data_json, "content": speech}
+
         if "content" in data_json:
             if data_json['content']:
                 # 替换文本内容中\n为空
@@ -990,6 +1028,66 @@ class My_handle(metaclass=SingletonMeta):
 
 
     # 点歌模式 处理
+    def singing_request_handle(self, data, content, username):
+        """处理弹幕的「唱一首」命令，缓存未命中时后台生成。"""
+        command = "唱一首"
+        content = content.lstrip()
+        if not content.startswith(command) or not My_handle.config.get("choose_song", "enable"):
+            return False
+
+        title = content[len(command):].strip().lstrip("+＋").strip()
+        if title.startswith("《") and title.endswith("》"):
+            title = title[1:-1].strip()
+
+        try:
+            if not title:
+                raise SingingError("请发送「唱一首 歌名」。")
+            path = cover_path(title)
+            if path.is_file():
+                self._send_singing_result(data, username, f"清唱《{title}》", path)
+            elif My_handle.singing_slot.acquire(blocking=False):
+                try:
+                    self._send_singing_result(data, username, f"正在创作以《{title}》为主题的清唱。")
+                    My_handle.singing_pool.submit(
+                        self._generate_singing_request, dict(data), username, path, Audio.song_stop_epoch,
+                    )
+                except Exception:
+                    My_handle.singing_slot.release()
+                    raise
+            else:
+                self._send_singing_result(data, username, "正在生成另一首歌，等一会儿再点吧。")
+        except SingingError as error:
+            self._send_singing_result(data, username, str(error))
+        return True
+
+    def _send_singing_result(self, data, username, reply, path=None):
+        message = build_message(My_handle.config, "song" if path else "comment", username,
+                                str(path) if path else reply)
+        if path:
+            message["skip_online_lyrics"] = True
+        self.audio_synthesis_handle(message)
+        self.webui_show_chat_log_callback("点歌", data, reply)
+
+    def _generate_singing_request(self, data, username, path, epoch):
+        try:
+            output = generate_cover(path, self._write_singing_lyrics, self.prohibitions_handle)
+            if epoch == Audio.song_stop_epoch:
+                self._send_singing_result(data, username, f"原创清唱《{path.stem}》", output)
+        except SingingError as error:
+            if epoch == Audio.song_stop_epoch:
+                self._send_singing_result(data, username, str(error))
+        except Exception as error:
+            logger.error(f"[清唱] 生成《{path.stem}》失败：{type(error).__name__}")
+            if epoch == Audio.song_stop_epoch:
+                self._send_singing_result(data, username, "清唱生成失败，稍后再试吧。")
+        finally:
+            My_handle.singing_slot.release()
+
+    def _write_singing_lyrics(self, messages):
+        if getattr(self, "chatgpt", None) is None:
+            self.get_chat_model("chatgpt", My_handle.config)
+        return self.chatgpt.chat_with_gpt(messages)
+
     def choose_song_handle(self, data):
         """点歌模式 处理
 
@@ -1616,16 +1714,23 @@ class My_handle(metaclass=SingletonMeta):
                 # 句中标点：只有这一句已经够长了才切，避免「日子嘛，」「聊聊天。」这种碎片
                 separators = "、，；"
 
-                for i, char in enumerate(s):
-                    if char in enders:
-                        return {"ret": True, "content1": s[:i+1], "content2": s[i+1:].lstrip()}
-                    if char in separators and (i + 1) >= MIN_SPLIT_CHARS:
-                        return {"ret": True, "content1": s[:i+1], "content2": s[i+1:].lstrip()}
+                spans = list(_parenthetical_spans(s))
+                spans.append((len(s), len(s)))
+                offset = 0
+                for start, end in spans:
+                    for i in range(offset, start):
+                        char = s[i]
+                        if char in enders or (char in separators and i + 1 >= MIN_SPLIT_CHARS):
+                            return {"ret": True, "content1": s[:i+1], "content2": s[i+1:].lstrip()}
+                    if end is None:
+                        break
+                    offset = end
 
                 # 没到可切的标点，继续攒
                 return {"ret": False, "content1": s, "content2": ""}
 
             if resp is not None:
+                spoken_parts = []
                 # 流式开始拼接文本内容时，初始的临时文本存储变量
                 tmp = ""
 
@@ -1686,17 +1791,9 @@ class My_handle(metaclass=SingletonMeta):
                         
                         #logger.warning(f"句子生成：{tmp_content}")
 
-                        if chat_type in ["chatgpt", "zhipu", "my_wenxinworkshop", "volcengine", "dify"]:
-                            # 智谱 智能体情况特殊处理
-                            if chat_type == "zhipu" and My_handle.config.get("zhipu", "model") == "智能体":
-                                # 记录 并追加切出的文本长度
-                                cut_len += len(tmp_content)
-                            else:
-                                # 标点符号后的内容包留，用于之后继续追加内容
-                                tmp = resp_json["content2"]
-                        elif chat_type in ["tongyi"]:
-                            # 记录 并追加切出的文本长度
-                            cut_len += len(tmp_content)
+                        if chat_type == "tongyi" or (chat_type == "zhipu" and My_handle.config.get("zhipu", "model") == "智能体"):
+                            cut_len += len(tmp) - len(resp_json["content2"])
+                        tmp = resp_json["content2"]
                             
                         """
                         双重过滤，为您保驾护航
@@ -1718,9 +1815,9 @@ class My_handle(metaclass=SingletonMeta):
                         # 回复内容是否进行翻译
                         if My_handle.config.get("translate", "enable") and (My_handle.config.get("translate", "trans_type") == "回复" or \
                             My_handle.config.get("translate", "trans_type") == "弹幕+回复"):
-                            tmp = My_handle.my_translate.trans(tmp_content)
-                            if tmp:
-                                tmp_content = tmp
+                            translated = My_handle.my_translate.trans(tmp_content)
+                            if translated:
+                                tmp_content = translated
 
                         self.write_to_comment_log(tmp_content, data)
 
@@ -1741,16 +1838,13 @@ class My_handle(metaclass=SingletonMeta):
                                 pass
                             
 
-                        # 音频合成时需要用到的重要数据
-                        message = build_message(My_handle.config, "comment", data["username"], tmp_content)
-
                         # 洛曦 直播弹幕助手
                         if My_handle.config.get("luoxi_project", "Live_Comment_Assistant", "enable") and \
                             "comment_reply" in My_handle.config.get("luoxi_project", "Live_Comment_Assistant", "type") and \
                             "消息产生时" in My_handle.config.get("luoxi_project", "Live_Comment_Assistant", "trigger_position"):
                             asyncio.run(send_msg_to_live_comment_assistant(My_handle.config.get("luoxi_project", "Live_Comment_Assistant"), tmp_content))
 
-                        self.audio_synthesis_handle(message)
+                        spoken_parts.append(tmp_content)
 
                         return tmp, cut_len
 
@@ -1844,11 +1938,6 @@ class My_handle(metaclass=SingletonMeta):
                                             tmp, cut_len = tmp_handle(resp_json, tmp, cut_len)
                                         elif data_chunk["event"] == "message_end":
                                             self.dify.add_assistant_msg_to_session(data_chunk["conversation_id"])
-                                            resp_json = split_by_chinese_punctuation(tmp)
-                                            if not resp_json['ret']:
-                                                resp_json['ret'] = True
-                                                logger.warning(f"resp_json={resp_json}")
-                                                tmp, cut_len = tmp_handle(resp_json, tmp, cut_len)
                                             logger.info(f"[{chat_type}] 流式接收完毕")
                                             break
                                         elif data_chunk["event"] == "error":
@@ -1877,23 +1966,23 @@ class My_handle(metaclass=SingletonMeta):
                                 data_dict = json.loads(decoded_line[5:])
                                 status = data_dict.get("status")
                                 if len(status) > 0 and status == "finish":
-                                    tmp, cut_len = flush_stream_tail(tmp, cut_len)
-
                                     logger.info(f"[{chat_type}] 流式接收完毕")
                                     break
                         else:
                             if chunk.choices[0].finish_reason == "stop":
-                                tmp, cut_len = flush_stream_tail(tmp, cut_len)
-
                                 logger.info(f"[{chat_type}] 流式接收完毕")
                                 break
                     elif chat_type in ["tongyi"]:
                         if chunk.output.choices[0].finish_reason == "stop":
-                            tmp, cut_len = flush_stream_tail(tmp, cut_len)
-
                             logger.info(f"[{chat_type}] 流式接收完毕")
                             break
 
+                flush_stream_tail(tmp, cut_len)
+                if spoken_parts:
+                    message = build_message(
+                        My_handle.config, "comment", data["username"], "".join(spoken_parts), whole_reply=True,
+                    )
+                    self.audio_synthesis_handle(message)
 
             # 返回为空，触发异常报警
             else:
@@ -2776,7 +2865,7 @@ class My_handle(metaclass=SingletonMeta):
         """弹幕命中特效关键词时让画面放一次特效。
 
         配置：effects.<名字>.enable / effects.<名字>.keywords
-        现阶段只有 clap（鼓掌）。不模拟按键，所以不会打到其他窗口。
+        可为指令开启精确匹配，避免普通聊天触发动作。
         """
         try:
             effects = My_handle.config.get("effects")
@@ -2785,13 +2874,22 @@ class My_handle(metaclass=SingletonMeta):
             url = My_handle.config.get("web_captions_printer", "api_ip_port")
             if not url:
                 return False
+            if not hasattr(self, "_last_stage_effect_at"):
+                self._last_stage_effect_at = float("-inf")
             for name, item in effects.items():
                 if not isinstance(item, dict) or not item.get("enable"):
                     continue
-                if any(word and word in content for word in item.get("keywords", [])):
-                    My_handle.common.notify_stage(url, "/effect", {"name": name})
-                    logger.info(f"[舞台特效] {name} 已触发：{content}")
-                    return True
+                words = [word for word in item.get("keywords", []) if word]
+                command = content.strip().strip("！!。")
+                matched = command in words if item.get("exact") else any(word in content for word in words)
+                if not matched:
+                    continue
+                now = time.monotonic()
+                if now - self._last_stage_effect_at >= 4.5:
+                    if My_handle.common.notify_stage(url, "/effect", {"name": name}):
+                        self._last_stage_effect_at = now
+                        logger.info(f"[舞台特效] {name} 已触发：{content}")
+                return bool(item.get("exact"))
             return False
         except Exception:
             logger.debug(traceback.format_exc())
@@ -2985,6 +3083,9 @@ class My_handle(metaclass=SingletonMeta):
                 # 自定义命令 触发后不执行后面的其他功能
                 if self.custom_cmd_handle("弹幕", data):
                     return
+
+            if self.singing_request_handle(data, content, username):
+                return
             
             try:
                 # 念弹幕
@@ -3032,7 +3133,8 @@ class My_handle(metaclass=SingletonMeta):
 
             # 3.5 舞台特效：弹幕命中关键词就让画面放一次特效（鼓掌等）。
             # 走内网 HTTP 信号直达浏览器源，不用模拟按键，不会误触到其他窗口。
-            self.stage_effect_handle(content)
+            if self.stage_effect_handle(content):
+                return
 
             # 4、弹幕内容是否进行翻译
             if My_handle.config.get("translate", "enable") and (My_handle.config.get("translate", "trans_type") == "弹幕" or \
@@ -3152,7 +3254,7 @@ class My_handle(metaclass=SingletonMeta):
                 
 
             # 音频合成时需要用到的重要数据
-            message = build_message(My_handle.config, "comment", username, resp_content)
+            message = build_message(My_handle.config, "comment", username, resp_content, whole_reply=True)
 
             # 洛曦 直播弹幕助手
             if My_handle.config.get("luoxi_project", "Live_Comment_Assistant", "enable") and \
@@ -4024,7 +4126,7 @@ class My_handle(metaclass=SingletonMeta):
                 
 
             # 音频合成时需要用到的重要数据
-            message = build_message(My_handle.config, "talk", username, resp_content)
+            message = build_message(My_handle.config, "talk", username, resp_content, whole_reply=True)
 
             self.audio_synthesis_handle(message)
 
@@ -4038,76 +4140,61 @@ class My_handle(metaclass=SingletonMeta):
     数据丢弃部分
     增加新的处理事件时，需要进行这块部分的内容追加
     """
+    def _start_data_timer(self, timer_flag, batch):
+        timer = threading.Timer(self.get_interval(timer_flag), self.process_last_data, args=(timer_flag,))
+        timer.last_data = batch
+        self.timers[timer_flag] = timer
+        timer.start()
+
     def process_data(self, data, timer_flag):
         with self.data_lock:
-            if timer_flag not in self.timers or not self.timers[timer_flag].is_alive():
-                self.timers[timer_flag] = threading.Timer(self.get_interval(timer_flag), self.process_last_data, args=(timer_flag,))
-                self.timers[timer_flag].start()
+            timer = self.timers.get(timer_flag)
+            if timer is None or not timer.is_alive():
+                self._start_data_timer(timer_flag, [data])
+                return
 
-            # self.timers[timer_flag].last_data = data
-            if hasattr(self.timers[timer_flag], 'last_data'):
-                self.timers[timer_flag].last_data.append(data)
-                # 这里需要注意配置命名!!!
-                # 保留数据数量
-                if len(self.timers[timer_flag].last_data) > int(My_handle.config.get("filter", timer_flag + "_forget_reserve_num")):
-                    self.timers[timer_flag].last_data.pop(0)
-            else:
-                self.timers[timer_flag].last_data = [data]
+            timer.last_data.append(data)
+            if len(timer.last_data) > int(My_handle.config.get("filter", timer_flag + "_forget_reserve_num")):
+                timer.last_data.pop(0)
 
     def process_last_data(self, timer_flag):
-        # 锁内只做「把这一批取走并清空」。处理一条弹幕要跑 LLM（默认 60s 超时）
-        # 和音频合成，以前整段都压在 data_lock 里，而各平台回调线程往缓冲追加数据
-        # 用的是同一把锁——一条慢回复能把整个直播间的弹幕接收卡住。
-        with self.data_lock:
-            timer = self.timers.get(timer_flag)
-            batch = list(timer.last_data) if timer is not None and timer.last_data else []
-            if timer is not None:
-                timer.last_data = []
-
-        if not batch:
-            return
-
-        logger.debug(f"预处理定时器触发 type={timer_flag}，data={batch}")
-
-        # handle_lock 把各 timer_flag 的处理互相串行。handler 要写 live_data、
-        # task_data、感谢文案轮转、去重计数这些共享状态，以前是靠 data_lock 顺带
-        # 串起来的，拆锁之后得显式保住，不然就是新引入的竞态。
+        handlers = {
+            "comment": self.comment_handle,
+            "gift": self.gift_handle,
+            "entrance": self.entrance_handle,
+            "follow": self.follow_handle,
+            "talk": self.talk_handle,
+            "schedule": self.schedule_handle,
+            "idle_time_task": self.idle_time_task_handle,
+            "image_recognition_schedule": self.image_recognition_schedule_handle,
+        }
         with self.handle_lock:
+            with self.data_lock:
+                timer = self.timers.get(timer_flag)
+                if timer is None:
+                    return
+                batch, timer.last_data = timer.last_data, []
+
+            logger.debug(f"预处理定时器触发 type={timer_flag}，data={batch}")
             My_handle.is_handleing = 1
             try:
-                if timer_flag == "comment":
+                handler = handlers.get(timer_flag)
+                if handler is not None:
                     for data in batch:
-                        self.comment_handle(data)
-                elif timer_flag == "gift":
-                    for data in batch:
-                        self.gift_handle(data)
-                elif timer_flag == "entrance":
-                    for data in batch:
-                        self.entrance_handle(data)
-                elif timer_flag == "follow":
-                    for data in batch:
-                        self.follow_handle(data)
-                elif timer_flag == "talk":
-                    # 聊天暂时共用弹幕处理逻辑
-                    for data in batch:
-                        self.talk_handle(data)
-                elif timer_flag == "schedule":
-                    for data in batch:
-                        self.schedule_handle(data)
-                elif timer_flag == "idle_time_task":
-                    for data in batch:
-                        self.idle_time_task_handle(data)
-                elif timer_flag == "image_recognition_schedule":
-                    for data in batch:
-                        self.image_recognition_schedule_handle(data)
-            except Exception:
-                # 抛出线程外只会打印在 stderr，而且这一批再也没人管；留一条带上下文的
-                # 日志。（范围仍是整批，跟单条出错就丢掉后面几条的旧行为一致）
-                logger.error(traceback.format_exc())
+                        try:
+                            handler(data)
+                        except Exception:
+                            logger.error(traceback.format_exc())
             finally:
-                # is_handleing 卡在 1 的话，main.py 的录音闸门永远认为「正在处理」，
-                # 语音输入再也开不了——这句必须在 finally
                 My_handle.is_handleing = 0
+                # 弹幕接收线程可以在处理过程中继续往同一个定时器追加。
+                with self.data_lock:
+                    if self.timers.get(timer_flag) is timer:
+                        timer.cancel()
+                        if timer.last_data:
+                            self._start_data_timer(timer_flag, timer.last_data)
+                        else:
+                            self.timers.pop(timer_flag)
 
     def get_interval(self, timer_flag):
         # 根据标志定义不同计时器的间隔

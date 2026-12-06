@@ -13,4 +13,4 @@ class ThreadedStaticServer(socketserver.ThreadingTCPServer):
 
 
 def create_live2d_server(port):
-    return ThreadedStaticServer(("", port), http.server.SimpleHTTPRequestHandler)
+    return ThreadedStaticServer(("127.0.0.1", port), http.server.SimpleHTTPRequestHandler)

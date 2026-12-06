@@ -182,8 +182,6 @@ class Chatgpt:
 
                 resp = resp['choices'][0]['message']['content']
             else:
-                logger.debug(f"base_url={openai.api_base}, api_key={openai.api_key}")
-
                 client = openai.OpenAI(base_url=openai.api_base, api_key=openai.api_key)
                 # 调用 ChatGPT 接口生成回复消息
                 resp = self.create_completion(

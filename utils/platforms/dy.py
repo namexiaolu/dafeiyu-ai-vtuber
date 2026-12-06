@@ -10,6 +10,12 @@ from utils.config import Config
 config_path = "config.json"
 config = None
 
+
+def _gift_repeat_is_in_progress(data_json):
+    repeat_end = data_json.get("RepeatEnd")
+    return repeat_end in (0, False, "0", "false", "False")
+
+
 def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
     global config
     config = new_config
@@ -86,10 +92,11 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
 
                 gift_name = data_json["GiftName"]
                 username = data_json["User"]["Nickname"]
-                # 礼物数量
-                num = data_json["GiftCount"]
-                # 礼物重复数量
-                repeat_count = data_json["RepeatCount"]
+                # 连送过程中只在结束事件处理一次，避免每次计数更新都重复致谢。
+                if _gift_repeat_is_in_progress(data_json):
+                    return
+                repeat_count = max(1, int(data_json.get("RepeatCount") or data_json.get("GiftCount") or 1))
+                num = repeat_count
 
                 try:
                     # 暂时是写死的

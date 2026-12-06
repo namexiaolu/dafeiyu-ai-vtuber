@@ -6,6 +6,33 @@ from fakes import FakeAudio
 from utils.my_handle import My_handle
 
 
+def test_stage_effect_matches_commands_and_cools_down(configure, monkeypatch):
+    handle = configure({
+        "effects": {
+            "heart": {"enable": True, "exact": True, "keywords": ["比心"]},
+            "clap": {"enable": True, "keywords": ["鼓掌"]},
+        },
+        "web_captions_printer": {"api_ip_port": "http://localhost:5500"},
+    })
+    calls = []
+    times = iter((10, 11, 15))
+    monkeypatch.setattr("utils.my_handle.time.monotonic", lambda: next(times))
+    monkeypatch.setattr(
+        My_handle.common, "notify_stage",
+        lambda url, path, params: calls.append((url, path, params)) or True,
+        raising=False,
+    )
+
+    assert handle.stage_effect_handle("你为什么比心") is False
+    assert handle.stage_effect_handle("比心！") is True
+    assert handle.stage_effect_handle("比心") is True
+    assert handle.stage_effect_handle("给你鼓掌") is False
+    assert calls == [
+        ("http://localhost:5500", "/effect", {"name": "heart"}),
+        ("http://localhost:5500", "/effect", {"name": "clap"}),
+    ]
+
+
 def test_clear_queue_delegates_to_audio(configure):
     handle = configure({"filter": {}})
     My_handle.audio = FakeAudio()
