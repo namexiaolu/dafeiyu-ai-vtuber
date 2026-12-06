@@ -32,7 +32,10 @@ def singing_handle(configure, monkeypatch):
     ("唱一首 + 《孤勇者》", "孤勇者"),
     ("唱一首 小酒窝", "小酒窝"),
 ])
-def test_comment_queues_singing(singing_handle, monkeypatch, comment, title):
+def test_comment_queues_singing(singing_handle, monkeypatch, tmp_path, comment, title):
+    monkeypatch.setattr(singing, "LIBRARY", tmp_path)
+    cached_audio = tmp_path / f"{title}.wav"
+    cached_audio.touch()
     audio = Audio.__new__(Audio)
     audio.config = My_handle.config
     audio.common = My_handle.common
@@ -48,8 +51,7 @@ def test_comment_queues_singing(singing_handle, monkeypatch, comment, title):
     assert item["requested_by"] == "观众"
     assert item["skip_online_lyrics"]
     path = Path(item["voice_path"])
-    assert path == ROOT / "data" / "diffsinger" / f"{title}.wav"
-    assert path.is_file()
+    assert path == cached_audio
     singing_handle.local_qa_handle.assert_not_called()
 
 
