@@ -5,6 +5,7 @@ from nicegui import ui
 
 from utils.my_log import logger
 from utils.model_fallbacks import MAX_BACKUPS, backup_slots, valid_api_url
+from utils.model_probe import stream_probe
 from webui_app.descriptions import show_card_desc
 from webui_app.helpers import common_textarea_handle, textarea_data_change
 from webui_app.pages import PageConfig
@@ -36,25 +37,29 @@ def merge_model_options(models, current):
 
 def build_llm_tab(config, common, card_css, switch_internal_css,
                   button_bottom_color, button_bottom_css, button_internal_color, button_internal_css):
-    # openai 测试key可用性
-    def test_openai_key():
-        data_json = {
-            "base_url": input_openai_api.value, 
-            "api_keys": textarea_openai_api_key.value, 
-            "model": select_chatgpt_model.value,
-            "temperature": round(float(input_chatgpt_temperature.value), 1),
-            "max_tokens": int(input_chatgpt_max_tokens.value),
-            "top_p": round(float(input_chatgpt_top_p.value), 1),
-            "presence_penalty": round(float(input_chatgpt_presence_penalty.value), 1),
-            "frequency_penalty": round(float(input_chatgpt_frequency_penalty.value), 1),
-            "preset": input_chatgpt_preset.value
-        }
+    def model_test_button(values):
+        async def test():
+            button.disable()
+            result.set_text("正在请求流式回复…")
+            result.set_visibility(True)
+            text = ""
+            try:
+                events = stream_probe(*values())
+                while (event := await asyncio.to_thread(next, events, None)) is not None:
+                    kind, content = event
+                    if kind == "text":
+                        text += content
+                        result.set_text(f"正在接收…\n{text}")
+                    else:
+                        result.set_text(f"{content}\n{text}" if text else content)
+            except Exception:
+                result.set_text("测试未完成，请重试。")
+            finally:
+                button.enable()
 
-        resp_json = common.test_openai_key(data_json, 2)
-        if resp_json["code"] == 200:
-            ui.notify(position="top", type="positive", message=resp_json["msg"])
-        else:
-            ui.notify(position="top", type="negative", message=resp_json["msg"])
+        button = ui.button("测试", icon="science", on_click=test, color=button_bottom_color).style(button_bottom_css)
+        result = ui.label().classes("w-full whitespace-pre-wrap break-all text-sm").props('role="status"')
+        result.set_visibility(False)
 
     # 搜索模型：请求 /v1/models，把模型名回填到左边的模型框
     async def search_chatgpt_models():
@@ -100,7 +105,10 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
                     }
                 ).style("width:200px;")
                 textarea_openai_api_key = ui.textarea(label='API密钥', placeholder='API KEY，支持代理', value=textarea_data_change(config.get("openai", "api_key"))).style("width:400px;")
-                button_openai_test = ui.button('测试', on_click=lambda: test_openai_key(), color=button_bottom_color).style(button_bottom_css)
+                model_test_button(lambda: (
+                    input_openai_api.value, select_chatgpt_model.value,
+                    next(iter(common_textarea_handle(textarea_openai_api_key.value or "")), ""),
+                ))
             with ui.row():
                 chatgpt_models = [
                     "gpt-3.5-turbo",
@@ -143,7 +151,8 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
                 input_chatgpt_temperature = ui.input(label='温度', placeholder='控制生成文本的随机性。较高的温度值会使生成的文本更随机和多样化，而较低的温度值会使生成的文本更加确定和一致。', value=config.get("chatgpt", "temperature")).style("width:100px;")
                 input_chatgpt_max_tokens = ui.input(label='最大token数', placeholder='限制生成回答的最大长度。', value=config.get("chatgpt", "max_tokens")).style("width:100px;")
                 input_chatgpt_top_p = ui.input(label='top_p', placeholder='Nucleus采样。这个参数控制模型从累积概率大于一定阈值的令牌中进行采样。较高的值会产生更多的多样性，较低的值会产生更少但更确定的回答。', value=config.get("chatgpt", "top_p")).style("width:100px;")
-                switch_chatgpt_stream = ui.switch('流式输出', value=config.get("chatgpt", "stream")).tooltip("是否开启流式输出，开启后，回答会逐句输出，关闭后，回答会一次性输出。")
+                stream = config.get("chatgpt", "stream")
+                switch_chatgpt_stream = ui.switch('流式输出', value=True if stream is None else stream).tooltip("是否开启流式输出，开启后，回答会逐句输出，关闭后，回答会一次性输出。")
             with ui.row():
                 input_chatgpt_presence_penalty = ui.input(label='存在惩罚', placeholder='控制模型生成回答时对给定问题提示的关注程度。较高的存在惩罚值会减少模型对给定提示的重复程度，鼓励模型更自主地生成回答。', value=config.get("chatgpt", "presence_penalty")).style("width:100px;")
                 input_chatgpt_frequency_penalty = ui.input(label='频率惩罚', placeholder='控制生成回答时对已经出现过的令牌的惩罚程度。较高的频率惩罚值会减少模型生成已经频繁出现的令牌，以避免重复和过度使用特定词语。', value=config.get("chatgpt", "frequency_penalty")).style("width:100px;")
@@ -153,7 +162,7 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
             fallback_fields = []
             slots = backup_slots(config.get("chatgpt") or {}, config.get("openai") or {})
             with ui.column().classes("w-full gap-2"):
-                ui.label("直播备用模型").classes("font-medium").tooltip("按 1 至 3 尝试。配置后，直播回复使用非流式请求。")
+                ui.label("直播备用模型").classes("font-medium").tooltip("按 1 至 3 尝试。")
                 for index in range(MAX_BACKUPS):
                     slot = slots[index] if index < len(slots) else {}
                     with ui.row().classes("w-full items-center gap-2"):
@@ -164,6 +173,7 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
                             "outlined dense").classes("w-full sm:w-56")
                         key = ui.input("API 密钥", value=slot.get("api_key", ""), password=True,
                                        password_toggle_button=True).props("outlined dense").classes("w-full sm:w-56")
+                        model_test_button(lambda api=api, model=model, key=key: (api.value, model.value, key.value))
                         fallback_fields.append((api, model, key))
 
     

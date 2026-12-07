@@ -150,7 +150,7 @@ class Chatgpt:
                     Chatgpt.unsupported_sampling.add(key)
                 logger.warning(f"上游不接受参数 {dropped}，去掉后重试：{error}")
 
-    def _reply_with_failover(self, messages, notify):
+    def _model_candidates(self):
         configs = [(self.data_chatgpt["model"], self.data_openai)]
         configs.extend(
             (slot["model"], {"api": slot["api"], "api_key": [slot.get("api_key") or "no-key"]})
@@ -167,20 +167,30 @@ class Chatgpt:
             candidate.data_openai = endpoint
             if slot:
                 candidate.current_key_index = 0
+            yield slot, model, candidate
+
+    def _model_failed(self, model, notify):
+        logger.warning(f"直播回复模型不可用：{model}")
+        if not getattr(self, "waiting_for_model", False):
+            self.waiting_for_model = True
+            notify("Token 不足了，正在后台充钱，请稍等。")
+
+    def _model_ready(self, slot, notify):
+        self.active_model_slot = slot
+        if getattr(self, "waiting_for_model", False):
+            self.waiting_for_model = False
+            notify("Token 已经充上了，请继续提问。")
+
+    def _reply_with_failover(self, messages, notify):
+        for slot, model, candidate in self._model_candidates():
             try:
                 answer = candidate.chat_with_gpt(messages)
             except (openai.OpenAIError, AttributeError, IndexError, ValueError):
                 answer = None
             if isinstance(answer, str) and answer.strip() and not answer.startswith("Your access was terminated"):
-                self.active_model_slot = slot
-                if getattr(self, "waiting_for_model", False):
-                    self.waiting_for_model = False
-                    notify("Token 已经充上了，请继续提问。")
+                self._model_ready(slot, notify)
                 return answer
-            logger.warning(f"直播回复模型不可用：{model}")
-            if not getattr(self, "waiting_for_model", False):
-                self.waiting_for_model = True
-                notify("Token 不足了，正在后台充钱，请稍等。")
+            self._model_failed(model, notify)
         return None
 
     def chat_with_gpt(self, messages):
@@ -257,13 +267,26 @@ class Chatgpt:
 
         return resp
 
-    def chat_stream(self, msg, sessionid):
+    def _stream_response(self, messages):
+        keys = self.data_openai.get("api_key") or ["no-key"]
+        key = keys[self.current_key_index % len(keys)]
+        with openai.OpenAI(
+            base_url=self.data_openai["api"], api_key=key, max_retries=0, timeout=55
+        ) as client:
+            with self.create_completion(
+                client, stream=True, model=self.data_chatgpt["model"], messages=messages,
+            ) as response:
+                yield from response
+
+    def chat_stream(self, msg, sessionid, notify=None):
         """
         ChatGPT 流式对话函数
         :param msg: 用户输入的消息
         :param sessionid: 当前会话 ID
         :return: resp - 响应消息
         """
+        if notify:
+            return self._stream_with_failover(msg, sessionid, notify)
         try:
             # 获取当前会话
             session = self.get_chat_session(sessionid)
@@ -308,23 +331,44 @@ class Chatgpt:
                 )
 
             else:
-                logger.debug(f"base_url={openai.api_base}, api_key={openai.api_key}")
-
-                client = openai.OpenAI(base_url=openai.api_base, api_key=openai.api_key)
-                # 调用 ChatGPT 接口生成回复消息
-                resp = self.create_completion(
-                    client,
-                    stream=True,
-                    model=self.data_chatgpt['model'],
-                    messages=messages,
-                    timeout=30
-                )
+                resp = self._stream_response(messages)
 
             return resp
 
         except Exception as e:
             logger.error(traceback.format_exc())
             return None
+
+    def _stream_with_failover(self, msg, sessionid, notify):
+        session = self.get_chat_session(sessionid)
+        user_message = {"role": "user", "content": msg}
+        session["msg"].append(user_message)
+        session["msg"][1] = {"role": "system", "content": "current time is:" + self.common.get_bj_time()}
+        started = False
+        try:
+            for slot, model, candidate in self._model_candidates():
+                try:
+                    for chunk in candidate._stream_response(session["msg"]):
+                        if not chunk.choices:
+                            continue
+                        content = chunk.choices[0].delta.content
+                        if not started:
+                            if not content or not content.strip():
+                                continue
+                            started = True
+                            self._model_ready(slot, notify)
+                        yield chunk
+                except (openai.OpenAIError, AttributeError, ValueError) as error:
+                    logger.warning(f"流式回复中断（{type(error).__name__}）")
+                    if started:
+                        self._model_failed(model, notify)
+                        return
+                if started:
+                    return
+                self._model_failed(model, notify)
+        finally:
+            if not started and session["msg"] and session["msg"][-1] is user_message:
+                session["msg"].pop()
 
 
     # 调用gpt接口，获取返回内容

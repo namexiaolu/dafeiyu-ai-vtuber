@@ -6,6 +6,7 @@ import uuid
 import requests
 import uvicorn
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 
@@ -48,8 +49,8 @@ def models():
 
 @app.post("/v1/chat/completions")
 def complete(request: CompletionRequest):
-    if request.model not in configured_models() or request.stream:
-        raise HTTPException(400, "Select the configured OpenCode model and disable streaming.")
+    if request.model not in configured_models():
+        raise HTTPException(400, "Select a configured OpenCode model.")
     auth = None
     if password := os.environ.get("OPENCODE_SERVER_PASSWORD"):
         auth = (os.environ.get("OPENCODE_SERVER_USERNAME") or "opencode", password)
@@ -105,8 +106,19 @@ def complete(request: CompletionRequest):
                     client.delete(f"{UPSTREAM}/session/{session_id}", timeout=3).raise_for_status()
                 except requests.RequestException:
                     pass
+    completion_id = f"chatcmpl-{uuid.uuid4().hex}"
+    if request.stream:
+        def events():
+            for delta, finish_reason in (({"role": "assistant", "content": answer}, None), ({}, "stop")):
+                chunk = {
+                    "id": completion_id, "object": "chat.completion.chunk", "model": request.model,
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+                }
+                yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(events(), media_type="text/event-stream")
     return {
-        "id": f"chatcmpl-{uuid.uuid4().hex}",
+        "id": completion_id,
         "object": "chat.completion",
         "model": request.model,
         "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],

@@ -1699,7 +1699,11 @@ class My_handle(metaclass=SingletonMeta):
             
                 # 新增LLM需要在这里追加
                 chat_model_methods = {
-                    "chatgpt": lambda: self.chatgpt.get_gpt_resp(data["username"], data["content"], stream=True),
+                    "chatgpt": lambda: self.chatgpt.chat_stream(
+                        data["content"], data["username"], notify=self.announce_model_status
+                    ) if data.get("live_dialogue") and configured_backups(
+                        My_handle.config.get("chatgpt") or {}, My_handle.config.get("openai") or {}
+                    ) else self.chatgpt.get_gpt_resp(data["username"], data["content"], stream=True),
                     "zhipu": lambda: self.zhipu.get_resp(data["content"], stream=True),
                     "tongyi": lambda: self.tongyi.get_resp(data["content"], stream=True),
                     "my_wenxinworkshop": lambda: self.my_wenxinworkshop.get_resp(data["content"], stream=True),
@@ -1891,6 +1895,8 @@ class My_handle(metaclass=SingletonMeta):
                             else:
                                 continue
                         else:
+                            if not chunk.choices:
+                                continue
                             if chunk.choices[0].delta.content:
                                 # 过滤<></>标签内容 主要针对deepseek返回
                                 chunk.choices[0].delta.content = My_handle.common.llm_resp_content_filter_tags(chunk.choices[0].delta.content, filter_state)
@@ -2008,7 +2014,7 @@ class My_handle(metaclass=SingletonMeta):
                 self.webui_show_chat_log_callback(chat_type, data, resp_content)
 
             # 添加返回到上下文记忆
-            if type == "chat":
+            if type == "chat" and resp_content:
                 # TODO：兼容更多流式LLM
                 # 新增流式LLM需要在这里追加
                 chat_model_methods = {
@@ -3197,11 +3203,7 @@ class My_handle(metaclass=SingletonMeta):
                 logger.debug(f"data_json={data_json}")
                 
                 # 当前选用的LLM类型是否支持stream，并且启用stream
-                failover_enabled = (
-                    chat_type == "chatgpt" and data_json["live_dialogue"]
-                    and configured_backups(self.config.get("chatgpt") or {}, self.config.get("openai") or {})
-                )
-                if "stream" in self.config.get(chat_type) and self.config.get(chat_type, "stream") and not failover_enabled:
+                if "stream" in self.config.get(chat_type) and self.config.get(chat_type, "stream"):
                     logger.warning("使用流式推理LLM")
                     self.set_thinking(True)
                     try:
