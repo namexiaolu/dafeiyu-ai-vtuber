@@ -2994,6 +2994,7 @@ class My_handle(metaclass=SingletonMeta):
     def announce_model_status(self, content):
         live_history.record("notice", "大肥鱼", content, public=True)
         self.audio_synthesis_handle(build_message(My_handle.config, "comment", "大肥鱼", content, whole_reply=True))
+        self.webui_show_chat_log_callback("大肥鱼", {"username": "大肥鱼", "content": content}, content)
 
     def comment_handle(self, data):
         """弹幕处理 直播间的弹幕消息会统一到此函数进行处理

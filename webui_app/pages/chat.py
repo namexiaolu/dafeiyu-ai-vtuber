@@ -148,15 +148,10 @@ def build_chat_tab(config, common, state, chat_log, card_css, switch_internal_cs
 
     # 发送消息给核心服务
     async def do_send():
-        if state.running_flag != 1:
-            ui.notify(position="top", type="info", message="请先点击右上角“一键运行”启动核心服务")
-            return
-
         username = (input_username.value or "主播").strip()
         content = (input_text.value or "").strip()
         if not content:
             return
-        input_text.value = ""
 
         data = {
             "type": "comment",
@@ -170,7 +165,18 @@ def build_chat_tab(config, common, state, chat_log, card_css, switch_internal_cs
 
         logger.debug(f"chat send data={data}")
         main_api_ip = "127.0.0.1" if config.get("api_ip") == "0.0.0.0" else config.get("api_ip")
-        await common.send_async_request(f'http://{main_api_ip}:{config.get("api_port")}/send', "POST", data)
+        btn_send.disable()
+        try:
+            response = await common.send_async_request(
+                f'http://{main_api_ip}:{config.get("api_port")}/send', "POST", data, timeout=5,
+            )
+            if isinstance(response, dict) and response.get("code") == 200:
+                if (input_text.value or "").strip() == content:
+                    input_text.value = ""
+            else:
+                ui.notify("消息未送达主播程序，请检查核心服务后重试。", type="negative")
+        finally:
+            btn_send.enable()
 
     async def do_reread(insert_index=-1, reread_type="reread"):
         if state.running_flag != 1:
