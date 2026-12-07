@@ -7,6 +7,7 @@ import openai
 from packaging import version
 
 from utils.common import Common
+from utils.model_fallbacks import configured_backups
 from utils.my_log import logger
 
 
@@ -150,24 +151,28 @@ class Chatgpt:
                 logger.warning(f"上游不接受参数 {dropped}，去掉后重试：{error}")
 
     def _reply_with_failover(self, messages, notify):
-        primary = self.data_chatgpt["model"]
-        backups = self.data_chatgpt.get("fallback_models") or ""
-        models = list(dict.fromkeys([primary, *(line.strip() for line in backups.splitlines() if line.strip())]))
-        active = getattr(self, "active_model", primary)
-        if active in models:
-            index = models.index(active)
-            models = models[index:] + models[:index]
-        for index, model in enumerate(models):
+        configs = [(self.data_chatgpt["model"], self.data_openai)]
+        configs.extend(
+            (slot["model"], {"api": slot["api"], "api_key": [slot.get("api_key") or "no-key"]})
+            for slot in configured_backups(self.data_chatgpt, self.data_openai)
+        )
+        active = getattr(self, "active_model_slot", 0) % len(configs)
+        for index in range(len(configs)):
+            slot = (active + index) % len(configs)
+            model, endpoint = configs[slot]
             if index:
                 time.sleep(3)
             candidate = copy(self)
             candidate.data_chatgpt = {**self.data_chatgpt, "model": model}
+            candidate.data_openai = endpoint
+            if slot:
+                candidate.current_key_index = 0
             try:
                 answer = candidate.chat_with_gpt(messages)
             except (openai.OpenAIError, AttributeError, IndexError, ValueError):
                 answer = None
             if isinstance(answer, str) and answer.strip() and not answer.startswith("Your access was terminated"):
-                self.active_model = model
+                self.active_model_slot = slot
                 if getattr(self, "waiting_for_model", False):
                     self.waiting_for_model = False
                     notify("Token 已经充上了，请继续提问。")
@@ -187,7 +192,7 @@ class Chatgpt:
         max_length = len(self.data_openai['api_key']) - 1
 
         try:
-            openai.api_base = self.data_openai['api']
+            base_url = self.data_openai['api']
 
             if not self.data_openai['api_key']:
                 logger.error(f"请设置openai Api Key")
@@ -198,23 +203,26 @@ class Chatgpt:
                     self.current_key_index = 0
                     logger.warning(f"全部Key均已达到速率限制,请等待一分钟后再尝试")
                     return None
-                openai.api_key = self.data_openai['api_key'][self.current_key_index]
+                api_key = self.data_openai['api_key'][self.current_key_index]
 
             logger.debug(f"openai.__version__={openai.__version__}")
 
             # 判断openai库版本，1.x.x和0.x.x有破坏性更新
             if version.parse(openai.__version__) < version.parse('1.0.0'):
+                legacy_base = {"api_base": base_url} if base_url else {}
                 # 调用 ChatGPT 接口生成回复消息
                 resp = openai.ChatCompletion.create(
                     model=self.data_chatgpt['model'],
                     messages=messages,
                     timeout=30,
+                    api_key=api_key,
+                    **legacy_base,
                     **self.get_sampling_params()
                 )
 
                 resp = resp['choices'][0]['message']['content']
             else:
-                client = openai.OpenAI(base_url=openai.api_base, api_key=openai.api_key, max_retries=0)
+                client = openai.OpenAI(base_url=base_url, api_key=api_key, max_retries=0)
                 # 调用 ChatGPT 接口生成回复消息
                 resp = self.create_completion(
                     client,
@@ -233,7 +241,7 @@ class Chatgpt:
                 return msg
             elif str(e).__contains__(
                     "Your access was terminated due to violation of our policies") and self.current_key_index <= max_length:
-                logger.warning("请及时确认该Key: " + str(openai.api_key) + " 是否正常，若异常，请移除")
+                logger.warning("当前 API 密钥被拒绝，请检查其有效性")
 
                 # 判断是否所有 API key 均已尝试
                 if self.current_key_index + 1 > max_length:
@@ -244,7 +252,7 @@ class Chatgpt:
                     msg = self.chat_with_gpt(messages)
                     return msg
             else:
-                logger.error('openai 接口报错: ' + str(e))
+                logger.error(f"OpenAI 接口报错：{type(e).__name__}，状态 {getattr(e, 'status_code', '-')}")
                 return None
 
         return resp

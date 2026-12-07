@@ -20,6 +20,7 @@ from .gpt_model.gpt import GPT_MODEL
 from .my_log import logger
 from . import alarm
 from . import live_history
+from .model_fallbacks import configured_backups
 from .message import build as build_message
 from .singing import SingingError, cover_path, generate_cover
 from .db import SQLiteDB
@@ -1578,7 +1579,9 @@ class My_handle(metaclass=SingletonMeta):
                 chat_model_methods = {
                     "chatgpt": lambda: self.chatgpt.chat(
                         data["content"], data["username"], notify=self.announce_model_status
-                    ) if data.get("live_dialogue") and My_handle.config.get("chatgpt", "fallback_models")
+                    ) if data.get("live_dialogue") and configured_backups(
+                        My_handle.config.get("chatgpt") or {}, My_handle.config.get("openai") or {}
+                    )
                     else self.chatgpt.get_gpt_resp(data["username"], data["content"]),
                     "langchain_chatchat": lambda: self.langchain_chatchat.get_resp(data["content"]),
                     "zhipu": lambda: self.zhipu.get_resp(data["content"]),
@@ -3196,7 +3199,7 @@ class My_handle(metaclass=SingletonMeta):
                 # 当前选用的LLM类型是否支持stream，并且启用stream
                 failover_enabled = (
                     chat_type == "chatgpt" and data_json["live_dialogue"]
-                    and self.config.get("chatgpt", "fallback_models")
+                    and configured_backups(self.config.get("chatgpt") or {}, self.config.get("openai") or {})
                 )
                 if "stream" in self.config.get(chat_type) and self.config.get(chat_type, "stream") and not failover_enabled:
                     logger.warning("使用流式推理LLM")

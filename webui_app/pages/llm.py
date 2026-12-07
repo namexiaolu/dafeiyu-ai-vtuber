@@ -4,6 +4,7 @@ import asyncio
 from nicegui import ui
 
 from utils.my_log import logger
+from utils.model_fallbacks import MAX_BACKUPS, backup_slots, valid_api_url
 from webui_app.descriptions import show_card_desc
 from webui_app.helpers import common_textarea_handle, textarea_data_change
 from webui_app.pages import PageConfig
@@ -149,10 +150,21 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
 
                 input_chatgpt_preset = ui.input(label='预设', placeholder='用于指定一组预定义的设置，以便模型更好地适应特定的对话场景。', value=config.get("chatgpt", "preset")).style("width:500px") 
 
-            input_chatgpt_fallback_models = ui.textarea(
-                label="直播备用模型（按顺序，每行一个）",
-                value=config.get("chatgpt", "fallback_models") or "",
-            ).classes("w-full max-w-xl").tooltip("使用上面的 API 地址和密钥。添加备用模型后，直播回复使用非流式请求。")
+            fallback_fields = []
+            slots = backup_slots(config.get("chatgpt") or {}, config.get("openai") or {})
+            with ui.column().classes("w-full gap-2"):
+                ui.label("直播备用模型").classes("font-medium").tooltip("按 1 至 3 尝试。配置后，直播回复使用非流式请求。")
+                for index in range(MAX_BACKUPS):
+                    slot = slots[index] if index < len(slots) else {}
+                    with ui.row().classes("w-full items-center gap-2"):
+                        ui.label(f"备用 {index + 1}").classes("w-full sm:w-20")
+                        api = ui.input("API 地址", placeholder="https://api.example.com/v1",
+                                       value=slot.get("api", "")).props("outlined dense").classes("w-full sm:w-72")
+                        model = ui.input("模型名", value=slot.get("model", "")).props(
+                            "outlined dense").classes("w-full sm:w-56")
+                        key = ui.input("API 密钥", value=slot.get("api_key", ""), password=True,
+                                       password_toggle_button=True).props("outlined dense").classes("w-full sm:w-56")
+                        fallback_fields.append((api, model, key))
 
     
     
@@ -558,6 +570,15 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
             openai_config = config_data.setdefault("openai", {})
             openai_config["api"] = input_openai_api.value
             openai_config["api_key"] = common_textarea_handle(textarea_openai_api_key.value)
+            slots = []
+            for index, (api_input, model_input, key_input) in enumerate(fallback_fields, start=1):
+                api, model, key = ((field.value or "").strip() for field in (api_input, model_input, key_input))
+                if (api or model or key) and (not valid_api_url(api) or not model):
+                    raise ValueError(f"备用 {index} 需要有效的 HTTP(S) API 地址和模型名")
+                slots.append({"api": api, "model": model, "api_key": key})
+            chatgpt_config = config_data.setdefault("chatgpt", {})
+            chatgpt_config["fallback_endpoints"] = slots
+            chatgpt_config.pop("fallback_models", None)
 
     mapping = {}
     if config.get("webui", "show_card", "llm", "chatgpt"):
@@ -565,7 +586,6 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
 
         mapping["chatgpt"] = {
             "model": (select_chatgpt_model, 'str'),
-            "fallback_models": (input_chatgpt_fallback_models, 'str'),
             "temperature": (input_chatgpt_temperature, 'float'),
             "max_tokens": (input_chatgpt_max_tokens, 'int'),
             "top_p": (input_chatgpt_top_p, 'float'),

@@ -2,7 +2,10 @@ import json
 from threading import Thread
 from urllib.request import urlopen
 
+import httpx
+
 from utils import live_history
+from utils.model_fallbacks import configured_backups
 from utils.gpt_model.chatgpt import Chatgpt
 from utils.gpt_model import chatgpt
 from utils.live2d_server import create_live2d_server
@@ -20,25 +23,48 @@ def test_history_keeps_full_text_and_paginates(tmp_path, monkeypatch):
 
 
 def test_failover_tries_models_in_order_and_announces_recovery(monkeypatch):
-    model = Chatgpt({}, {"model": "primary", "preset": "", "fallback_models": "broken\nready\nready"})
+    model = Chatgpt(
+        {"api": "https://primary.test/v1", "api_key": ["primary-key"]},
+        {"model": "shared-model", "preset": "", "fallback_endpoints": [
+            {"api": "https://backup1.test/v1", "model": "shared-model", "api_key": "first-key"},
+            {"api": "https://backup2.test/v1", "model": "model2", "api_key": "second-key"},
+            {"api": "https://backup3.test/v1", "model": "model3", "api_key": "third-key"},
+        ]},
+    )
     timeline = []
 
-    def complete(candidate, _messages):
-        name = candidate.data_chatgpt["model"]
-        timeline.append(name)
-        return "回复" if name == "ready" else None
+    def complete(request):
+        timeline.append((str(request.url), request.headers["Authorization"], json.loads(request.content)["model"]))
+        if request.url.host != "backup3.test":
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "回复"}}]})
 
-    monkeypatch.setattr(Chatgpt, "chat_with_gpt", complete)
-    monkeypatch.setattr(chatgpt.time, "sleep", lambda seconds: timeline.append(seconds))
+    real_client = chatgpt.openai.OpenAI
+    with httpx.Client(transport=httpx.MockTransport(complete)) as http_client:
+        monkeypatch.setattr(chatgpt.openai, "OpenAI", lambda **kwargs: real_client(http_client=http_client, **kwargs))
+        monkeypatch.setattr(chatgpt.time, "sleep", lambda seconds: timeline.append(seconds))
+        assert model._reply_with_failover([], timeline.append) == "回复"
+        third = ("https://backup3.test/v1/chat/completions", "Bearer third-key", "model3")
+        assert timeline == [
+            ("https://primary.test/v1/chat/completions", "Bearer primary-key", "shared-model"),
+            "Token 不足了，正在后台充钱，请稍等。", 3,
+            ("https://backup1.test/v1/chat/completions", "Bearer first-key", "shared-model"), 3,
+            ("https://backup2.test/v1/chat/completions", "Bearer second-key", "model2"), 3,
+            third, "Token 已经充上了，请继续提问。",
+        ]
+        timeline.clear()
+        assert model._reply_with_failover([], timeline.append) == "回复"
+        assert timeline == [third]
 
-    assert model._reply_with_failover([], timeline.append) == "回复"
-    assert timeline == [
-        "primary", "Token 不足了，正在后台充钱，请稍等。", 3,
-        "broken", 3, "ready", "Token 已经充上了，请继续提问。",
+
+def test_legacy_names_keep_their_endpoint_and_structured_slots_take_precedence():
+    primary = {"api": "https://primary.test/v1", "api_key": ["key"]}
+    legacy = {"fallback_models": "first\nsecond\nthird\nfourth"}
+    assert configured_backups(legacy, primary) == [
+        {"api": primary["api"], "api_key": "key", "model": model}
+        for model in ("first", "second", "third")
     ]
-    timeline.clear()
-    assert model._reply_with_failover([], timeline.append) == "回复"
-    assert timeline == ["ready"]
+    assert configured_backups({**legacy, "fallback_endpoints": []}, primary) == []
 
 
 def test_stage_endpoint_returns_only_latest_four_public_entries(tmp_path, monkeypatch):

@@ -13,12 +13,21 @@ app = FastAPI()
 UPSTREAM = "http://127.0.0.1:4098"
 MODEL = "opencode/deepseek-v4.1-flash-free"
 CONFIG = Path(__file__).resolve().parents[1] / "config.json"
+BRIDGE_URLS = {"http://127.0.0.1:4097/v1", "http://localhost:4097/v1"}
 
 
 def configured_models():
     try:
         settings = json.loads(CONFIG.read_text(encoding="utf-8"))["chatgpt"]
-        candidates = [settings.get("model") or MODEL, *(settings.get("fallback_models") or "").splitlines()]
+        slots = settings.get("fallback_endpoints")
+        if isinstance(slots, list):
+            backups = [
+                slot.get("model") or "" for slot in slots[:3]
+                if isinstance(slot, dict) and (slot.get("api") or "").rstrip("/") in BRIDGE_URLS
+            ]
+        else:
+            backups = (settings.get("fallback_models") or "").splitlines()
+        candidates = [settings.get("model") or MODEL, *backups]
     except (OSError, ValueError, KeyError):
         candidates = [MODEL]
     return list(dict.fromkeys(
