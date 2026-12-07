@@ -28,10 +28,13 @@ def _dydm_event(record):
     if kind == "stats" and isinstance(record.get("viewer"), int):
         online = record["viewer"]
         return 6, {"OnlineUserCount": online, "Content": f"当前直播间人数 {online}"}
+    if kind == "chat" and record.get("content", "").strip():
+        uid = str(record.get("uid") or "").strip()
+        uid = uid if uid.isascii() and uid.isdigit() and uid not in {"0", "111111"} else ""
+        if name or uid:
+            return 1, {"User": {"Nickname": name or uid, "ViewerId": uid}, "Content": record["content"]}
     if not name:
         return None
-    if kind == "chat" and record.get("content", "").strip():
-        return 1, {**data, "Content": record["content"]}
     if kind == "like":
         return 2, {**data, "Count": record.get("count", 0)}
     if kind == "member":
@@ -81,6 +84,8 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                     "content": content,
                 }
 
+                if viewer_id := data_json["User"].get("ViewerId"):
+                    data["viewer_id"] = viewer_id
                 my_handle.process_data(data, "comment")
 
                 pass

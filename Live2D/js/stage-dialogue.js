@@ -8,11 +8,11 @@
 
   const style = document.createElement('style');
   style.textContent = `
-    #stage-dialogue{position:absolute;z-index:7;top:60px;right:60px;width:430px;
+    #stage-dialogue{position:absolute;z-index:7;top:60px;left:60px;width:430px;
       padding:16px 20px;border:1px solid #8dcfc8;border-left:6px solid #67b9ac;
       border-radius:9px;background:#f2fffa;color:#123936;box-shadow:0 6px 22px #061b3a55;
       font:500 22px/1.35 "Microsoft YaHei",sans-serif;pointer-events:none}
-    #stage[data-layout="clean-portrait"] #stage-dialogue{top:360px;right:62px;width:450px;font-size:24px}
+    #stage[data-layout="clean-portrait"] #stage-dialogue{top:auto;bottom:110px;left:72px;width:450px;font-size:24px}
     #stage-dialogue[hidden]{display:none}
     #stage-dialogue h2{font:700 1em/1.35 "Microsoft YaHei",sans-serif;margin:0 0 6px}
     #stage-dialogue p{margin:0;padding:7px 0;border-top:1px solid #9ccdc6;overflow-wrap:anywhere;
@@ -36,7 +36,8 @@
       for (const message of messages.reverse()) {
         const line = document.createElement('p');
         const name = document.createElement('strong');
-        name.textContent = message.kind === 'comment' ? '观众：' : '大肥鱼：';
+        const speaker = message.kind === 'comment' ? message.viewer_id || message.name || '匿名' : '大肥鱼';
+        name.textContent = `${speaker}：`;
         line.append(name, document.createTextNode(message.content));
         note.append(line);
       }

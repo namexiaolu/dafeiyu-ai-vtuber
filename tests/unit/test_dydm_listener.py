@@ -38,7 +38,7 @@ def test_dydm_event_maps_supported_records(record, event_type):
 
 
 def test_listener_dispatches_chat_from_worker(monkeypatch):
-    chat = {"kind": "chat", "user": "viewer", "content": "hello"}
+    chat = {"kind": "chat", "user": "viewer", "uid": "7262435187654321", "content": "hello"}
     combo = {"kind": "gift", "user": "viewer", "gift_name": "gift", "repeat_end": 0}
     child = Mock()
     child.stdout = [json.dumps(record) for record in (combo, chat)]
@@ -57,7 +57,8 @@ def test_listener_dispatches_chat_from_worker(monkeypatch):
         dy.start_listen(config, None, handler, "dydm", None)
 
     handler.process_data.assert_called_once_with(
-        {"platform": "dydm", "username": "viewer", "content": "hello"}, "comment"
+        {"platform": "dydm", "username": "viewer", "viewer_id": "7262435187654321", "content": "hello"},
+        "comment",
     )
     child.stdin.close.assert_called_once_with()
 

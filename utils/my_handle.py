@@ -4176,7 +4176,9 @@ class My_handle(metaclass=SingletonMeta):
 
     def process_data(self, data, timer_flag):
         if timer_flag == "comment" and data.get("platform") not in (None, "talk"):
-            message_id = live_history.record("comment", data.get("username") or "观众", data.get("content"))
+            message_id = live_history.record(
+                "comment", data.get("username") or "观众", data.get("content"), viewer_id=data.get("viewer_id"),
+            )
             data = {**data, "live_dialogue": message_id}
         with self.data_lock:
             timer = self.timers.get(timer_flag)

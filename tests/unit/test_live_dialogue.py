@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from threading import Thread
 from urllib.request import urlopen
 
@@ -9,6 +10,27 @@ from utils.model_fallbacks import configured_backups
 from utils.gpt_model.chatgpt import Chatgpt
 from utils.gpt_model import chatgpt
 from utils.live2d_server import create_live2d_server
+
+
+def test_viewer_id_is_added_to_existing_history(tmp_path, monkeypatch):
+    path = tmp_path / "legacy.db"
+    monkeypatch.setattr(live_history, "PATH", path)
+    db = sqlite3.connect(path)
+    with db:
+        db.execute(
+            "CREATE TABLE dialogue (id INTEGER PRIMARY KEY, kind TEXT, name TEXT, "
+            "content TEXT, stamp TEXT, public INTEGER)"
+        )
+        db.execute("INSERT INTO dialogue VALUES (1, 'comment', '旧昵称', '你好', '', 1)")
+    db.close()
+
+    assert live_history.recent(public=True)[0]["name"] == "旧昵称"
+    live_history.record("comment", "新昵称", "弹幕", public=True, viewer_id="7262435187654321")
+
+    newest, previous = live_history.recent(public=True)
+    assert newest["viewer_id"] == "7262435187654321"
+    assert newest["name"] == "新昵称"
+    assert previous["viewer_id"] is None
 
 
 def test_history_keeps_full_text_and_paginates(tmp_path, monkeypatch):
