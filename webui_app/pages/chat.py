@@ -1,8 +1,11 @@
 """极简独立聊天页：即时消息视窗与复合交互坞（文本与麦克风对话）。"""
+import httpx
 from nicegui import ui
 
 from utils import live_history
+from utils.model_fallbacks import MODEL_SLOTS
 from utils.my_log import logger
+from webui_app.options import CHAT_TYPE_OPTIONS
 from webui_app.pages import PageConfig
 
 
@@ -63,6 +66,42 @@ def build_live_history():
     ui.timer(2, refresh)
 
 
+def build_model_status(config):
+    indicator = ui.label("当前模型 · 正在读取").classes("text-xs text-slate-600 break-all").props('role="status"')
+    ip = config.get("api_ip")
+    url = f'http://{"127.0.0.1" if ip == "0.0.0.0" else ip}:{config.get("api_port")}/live_model_status'
+
+    async def refresh():
+        try:
+            async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+                response = await client.get(url)
+                response.raise_for_status()
+                status = response.json()
+        except (httpx.HTTPError, ValueError):
+            text = "当前模型 · 无法读取主播状态"
+        else:
+            state = status.get("state") if isinstance(status, dict) else None
+            if state in {"active", "ready"}:
+                engine = status.get("engine")
+                name = status.get("model") or CHAT_TYPE_OPTIONS.get(engine, engine) or "未知"
+                label = MODEL_SLOTS.get(status.get("slot"))
+                detail = f"{label} · {name}" if label else name
+                prefix = "首选模型 · " if state == "ready" and label else "当前模型 · "
+                text = prefix + detail
+                if state == "ready" and label:
+                    text += "（待验证）"
+            else:
+                text = {
+                    "switching": "当前模型 · 正在切换",
+                    "unavailable": "当前模型 · 暂无可用模型",
+                    "disabled": "当前模型 · 未启用",
+                }.get(state, "当前模型 · 状态未知")
+        if indicator.text != text:
+            indicator.set_text(text)
+
+    ui.timer(2, refresh)
+
+
 def build_chat_tab(config, common, state, chat_log, card_css, switch_internal_css,
                    button_internal_color, button_internal_css):
     """构建极简独立的聊天与交互页。
@@ -84,6 +123,7 @@ def build_chat_tab(config, common, state, chat_log, card_css, switch_internal_cs
                 with ui.row().classes('items-center gap-2'):
                     ui.icon('chat', size='20px', color='#6366f1')
                     ui.label('AI 对话与即时交互').style('font-size:14px;font-weight:600;color:#111827;')
+                    build_model_status(config)
 
                 with ui.row().classes('items-center gap-4'):
                     build_live_history()

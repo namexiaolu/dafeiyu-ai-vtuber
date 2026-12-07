@@ -8,7 +8,7 @@ import openai
 from packaging import version
 
 from utils.common import Common
-from utils.model_fallbacks import live_model_profiles
+from utils.model_fallbacks import live_model_profiles, uses_live_profiles
 from utils.my_log import logger
 
 
@@ -37,6 +37,19 @@ class Chatgpt:
         self.session_config = {'msg': [{"role": "system", "content": data_chatgpt["preset"]}]}
         self.data_openai = data_openai
         self.data_chatgpt = data_chatgpt
+
+    def live_model_status(self):
+        profiles = list(live_model_profiles(self.data_chatgpt, self.data_openai))
+        if not profiles:
+            return {"state": "unavailable"}
+        slot = getattr(self, "active_model_slot", None)
+        active = next((profile for profile in profiles if profile[0] == slot), None)
+        selected = active or profiles[0]
+        if getattr(self, "waiting_for_model", False):
+            state = "switching" if getattr(self, "model_attempt_in_progress", False) else "unavailable"
+        else:
+            state = "active" if active else "ready"
+        return {"state": state, "slot": selected[0], "model": selected[1].get("model")}
 
 
     # chatgpt相关
@@ -78,6 +91,8 @@ class Chatgpt:
 
             # 将 ChatGPT 返回的回复消息添加到会话中
             session['msg'].append({"role": "assistant", "content": message})
+            if not notify and not uses_live_profiles(self.data_chatgpt, self.data_openai):
+                self.active_model_slot = 0
 
             # 输出会话 ID 和 ChatGPT 返回的回复消息
             logger.info("会话ID: " + str(sessionid))
@@ -183,16 +198,20 @@ class Chatgpt:
             notify("Token 已经充上了，请继续提问。")
 
     def _reply_with_failover(self, messages, notify):
-        for slot, model, candidate in self._model_candidates():
-            try:
-                answer = candidate.chat_with_gpt(candidate._profile_messages(messages))
-            except (openai.OpenAIError, AttributeError, IndexError, ValueError):
-                answer = None
-            if isinstance(answer, str) and answer.strip() and not answer.startswith("Your access was terminated"):
-                self._model_ready(slot, notify)
-                return answer
-            self._model_failed(model, notify)
-        return None
+        self.model_attempt_in_progress = True
+        try:
+            for slot, model, candidate in self._model_candidates():
+                try:
+                    answer = candidate.chat_with_gpt(candidate._profile_messages(messages))
+                except (openai.OpenAIError, AttributeError, IndexError, ValueError):
+                    answer = None
+                if isinstance(answer, str) and answer.strip() and not answer.startswith("Your access was terminated"):
+                    self._model_ready(slot, notify)
+                    return answer
+                self._model_failed(model, notify)
+            return None
+        finally:
+            self.model_attempt_in_progress = False
 
     def chat_with_gpt(self, messages):
         """
@@ -277,7 +296,12 @@ class Chatgpt:
             with self.create_completion(
                 client, stream=True, model=self.data_chatgpt["model"], messages=messages,
             ) as response:
-                yield from response
+                track_primary = not uses_live_profiles(self.data_chatgpt, self.data_openai)
+                for chunk in response:
+                    if track_primary and chunk.choices and (chunk.choices[0].delta.content or "").strip():
+                        self.active_model_slot = 0
+                        track_primary = False
+                    yield chunk
 
     def chat_stream(self, msg, sessionid, notify=None):
         """
@@ -346,6 +370,7 @@ class Chatgpt:
         session["msg"].append(user_message)
         session["msg"][1] = {"role": "system", "content": "current time is:" + self.common.get_bj_time()}
         started = False
+        self.model_attempt_in_progress = True
         try:
             for slot, model, candidate in self._model_candidates():
                 try:
@@ -376,6 +401,7 @@ class Chatgpt:
                     return
                 self._model_failed(model, notify)
         finally:
+            self.model_attempt_in_progress = False
             if not started and session["msg"] and session["msg"][-1] is user_message:
                 session["msg"].pop()
 

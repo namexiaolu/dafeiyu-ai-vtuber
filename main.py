@@ -327,6 +327,19 @@ def start_server():
             async def song_queue():
                 return my_handle.audio.get_song_queue()
 
+            @app.get("/live_model_status")
+            async def live_model_status():
+                current_config = my_handle.config
+                engine = current_config.get("chat_type")
+                if engine == "chatgpt":
+                    model = getattr(my_handle, "chatgpt", None)
+                    status = model.live_model_status() if model else {"state": "unavailable"}
+                elif engine in (None, "none", "reread", "game"):
+                    status = {"state": "disabled"}
+                else:
+                    status = {"state": "ready", "model": current_config.get(engine, "model")}
+                return {"engine": engine, **status}
+
             # 获取系统信息接口
             @app.get("/get_sys_info")
             async def get_sys_info():

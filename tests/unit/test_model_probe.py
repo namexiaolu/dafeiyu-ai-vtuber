@@ -91,3 +91,20 @@ def test_selected_order_reuses_each_profiles_settings(monkeypatch):
     ]
     assert chunks[0].choices[0].delta.content == "主模型恢复回复"
     assert model.active_model_slot == 0
+
+
+def test_live_status_reports_preferred_model_then_successful_backup():
+    model = chatgpt.Chatgpt(
+        {"api": "https://main.test/v1", "api_key": ["main-key"]},
+        {"model": "main", "preset": "", "live_model_order": [2, 0], "fallback_endpoints": [
+            {}, {"api": "https://backup.test/v1", "model": "backup", "api_key": "secret"},
+        ]},
+    )
+    assert model.live_model_status() == {"state": "ready", "slot": 2, "model": "backup"}
+    model.model_attempt_in_progress = True
+    model._model_failed("backup", lambda _: None)
+    assert model.live_model_status()["state"] == "switching"
+    model.model_attempt_in_progress = False
+    assert model.live_model_status()["state"] == "unavailable"
+    model._model_ready(0, lambda _: None)
+    assert model.live_model_status() == {"state": "active", "slot": 0, "model": "main"}
