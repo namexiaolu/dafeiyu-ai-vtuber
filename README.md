@@ -49,7 +49,7 @@ python -m venv .venv
 
 ### DYDM 弹幕监听
 
-抖音平台 `dy` 会在主播进程启动时读取 `room_display_id`。房间暂不可用时每 10 秒重试，连接状态写在主播日志里。
+在后台「直播接入 → 平台」选择「抖音（DYDM）」。主播进程启动时读取 `room_display_id`，房间暂不可用时每 10 秒重试，连接状态写在主播日志里。旧选项「抖音」接收本机 8888 端口上的外置监听器事件，「抖音2」直接连接抖音网页直播 WebSocket。
 
 ```powershell
 git clone https://github.com/YYY887/DYDM.git .venv/DYDM

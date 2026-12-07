@@ -226,6 +226,27 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
 
                 pass
 
+    if platform == "dy":
+        import websocket
+
+        def on_relay_message(_socket, message):
+            try:
+                envelope = json.loads(message)
+                if "Type" in envelope:
+                    on_message((envelope["Type"], json.loads(envelope["Data"])))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                logger.warning("跳过格式无效的抖音转发事件")
+
+        relay_url = "ws://127.0.0.1:8888"
+        logger.info(f"抖音弹幕转发地址：{relay_url}")
+        websocket.WebSocketApp(
+            relay_url, on_message=on_relay_message,
+            on_error=lambda _socket, error: logger.error(f"抖音弹幕转发连接异常：{error}"),
+        ).run_forever()
+        if schedule_thread is not None:
+            schedule_thread.join()
+        return
+
     try:
         target = _room_target(config.get("room_display_id"))
     except ValueError as error:

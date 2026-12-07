@@ -84,7 +84,7 @@ Invoke-Step '字幕和口型' {
     } '口型服务未就绪。'
 }
 
-if ($config.platform -eq 'dy') {
+if ($config.platform -eq 'dydm') {
     Invoke-Step 'DYDM 弹幕依赖' {
         if ([string]$config.room_display_id -notmatch '^\s*(https://live\.douyin\.com/)?[0-9]+([/?#]\S*)?\s*$') {
             throw '请填写抖音直播间号或 live.douyin.com 直播间链接。'
@@ -112,7 +112,7 @@ if ($config.openai.api -eq 'http://127.0.0.1:4097/v1') {
 }
 
 Invoke-Step '主播主程序' {
-    if ($config.platform -eq 'dy' -and -not $results['DYDM 弹幕依赖']) {
+    if ($config.platform -eq 'dydm' -and -not $results['DYDM 弹幕依赖']) {
         throw '弹幕监听尚未就绪，请修复后重试。'
     }
     $apiPort = [int]$config.api_port

@@ -13,6 +13,7 @@ PLATFORM_LISTENERS = {
     "bilibili2": "utils.platforms.bilibili2",
     "dy": "utils.platforms.dy",
     "dy2": "utils.platforms.dy2",
+    "dydm": "utils.platforms.dy",
     "ks": "utils.platforms.ks",
     # 直播弹幕监听助手：本机起一个 websocket 服务端，由助手把弹幕推过来。
     # 后面 5 个别名是历史上各占一个平台项时留下的，注册表继续认，
@@ -31,7 +32,7 @@ PLATFORM_LISTENERS = {
 }
 
 # 这些平台的 start_listen 额外接收定时任务线程（dy 靠它阻塞）
-PLATFORMS_WITH_SCHEDULE_THREAD = {"dy"}
+PLATFORMS_WITH_SCHEDULE_THREAD = {"dy", "dydm"}
 
 
 def start_platform_listen(platform, config, common, my_handle, schedule_thread=None):

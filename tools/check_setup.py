@@ -72,7 +72,10 @@ def main():
         fail(f"读不了 {a.config}：{e}", "config.json 格式坏了：用记事本改过的话检查引号和逗号，或从仓库重新下载这个文件再填 Key")
         return
     plat = c.get("platform")
-    ok("弹幕平台：抖音") if plat == "dy" else warn(f"弹幕平台是 {plat}，不是抖音（dy）", "后台「直播接入」→ 平台 选「抖音」")
+    if plat in ("dy", "dy2", "dydm"):
+        ok(f"弹幕平台：{plat}")
+    else:
+        warn(f"当前弹幕平台：{plat}", "可在后台「直播接入」选择抖音平台")
     chat = c.get("chat_type"); api = c.get("openai", {}).get("api", ""); key = (c.get("openai", {}).get("api_key") or [""])[0]
     model = c.get("chatgpt", {}).get("model", "")
     if chat != "chatgpt":
@@ -101,7 +104,7 @@ def main():
     js = ROOT / "Live2D" / "js" / "model_name.js"
     if js.exists() and name and name not in js.read_text("utf-8", "replace"):
         warn(f"Live2D/js/model_name.js 里的模型名和配置（{name}）不一致", "两处要改成同一个模型名")
-    if c.get("platform") == "dy":
+    if plat == "dydm":
         checkout = ROOT / ".venv" / "DYDM"
         if all((checkout / name).is_file() for name in ("client.py", "proto.py")):
             ok("DYDM 弹幕监听已就位")

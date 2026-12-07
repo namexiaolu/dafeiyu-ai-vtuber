@@ -1193,8 +1193,10 @@ def build_common_config_tab(config, common, card_css, switch_internal_css, butto
             ui.notify(position="top", type="info", message=tip_config)
 
             # 检测平台配置，进行提示
-            if select_platform.value == "dy":
+            if select_platform.value == "dydm":
                 ui.notify(position="top", type="info", message="DYDM 会随主播主程序启动。请填写抖音直播间号或直播间链接。")
+            elif select_platform.value == "dy":
+                ui.notify(position="top", type="info", message="请启动本机抖音弹幕转发工具，连接地址为 ws://127.0.0.1:8888。")
             elif select_platform.value in LIVE_MONITOR_PLATFORM_KEYS:
                 ui.notify(position="top", type="warning", message=(
                     f'走「直播弹幕监听助手」接入：请先让助手把弹幕推送到 ws://'

@@ -974,7 +974,7 @@ def start_server():
         }
 
         # 有用户数据情况的平台特殊处理
-        if platform in ["dy", "tiktok"]:
+        if platform in ["dy", "dydm", "tiktok"]:
             variables["user_num"] = my_global.last_liveroom_data["OnlineUserCount"]
 
         # 使用字典进行字符串替换
@@ -1029,7 +1029,7 @@ def start_server():
 
     # 创建定时任务子线程并启动 在平台是 dy的情况下，默认启动定时任务用于阻塞
     schedule_thread = None
-    if any(item["enable"] for item in config.get("schedule")) or platform == "dy":
+    if any(item["enable"] for item in config.get("schedule")) or platform in ("dy", "dydm"):
         # 创建定时任务子线程并启动
         schedule_thread = threading.Thread(target=run_schedule)
         schedule_thread.start()
@@ -1233,7 +1233,7 @@ def start_server():
                         }
 
                         # 有用户数据情况的平台特殊处理
-                        if platform in ["dy", "tiktok"]:
+                        if platform in ["dy", "dydm", "tiktok"]:
                             variables["user_num"] = my_global.last_liveroom_data[
                                 "OnlineUserCount"
                             ]
@@ -1329,7 +1329,7 @@ def start_server():
                         }
 
                         # 有用户数据情况的平台特殊处理
-                        if platform in ["dy", "tiktok"]:
+                        if platform in ["dy", "dydm", "tiktok"]:
                             variables["user_num"] = my_global.last_liveroom_data[
                                 "OnlineUserCount"
                             ]

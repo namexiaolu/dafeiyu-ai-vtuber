@@ -54,10 +54,10 @@ def test_listener_dispatches_chat_from_worker(monkeypatch):
     handler = Mock()
 
     with pytest.raises(KeyboardInterrupt):
-        dy.start_listen(config, None, handler, "dy", None)
+        dy.start_listen(config, None, handler, "dydm", None)
 
     handler.process_data.assert_called_once_with(
-        {"platform": "dy", "username": "viewer", "content": "hello"}, "comment"
+        {"platform": "dydm", "username": "viewer", "content": "hello"}, "comment"
     )
     child.stdin.close.assert_called_once_with()
 
