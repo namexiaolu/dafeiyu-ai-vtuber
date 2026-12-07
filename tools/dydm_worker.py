@@ -4,12 +4,26 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
 
 
 CHECKOUT = Path(__file__).resolve().parents[1] / ".venv" / "DYDM"
+ROOM_RESPONSE_ERROR = re.compile(r"^room/enter 返回非 JSON: HTTP (\d{3}) enc=\S+ len=(\d+)")
+
+
+def room_error_status(error):
+    match = ROOM_RESPONSE_ERROR.match(str(error))
+    if not match:
+        return {"kind": "status", "state": "unavailable"}
+    status, length = map(int, match.groups())
+    return {
+        "kind": "status",
+        "state": "room_empty_response" if length == 0 else "room_invalid_response",
+        "http_status": status,
+    }
 
 
 def load_dydm():
@@ -44,8 +58,8 @@ def run(client, target, emit):
         with contextlib.closing(live.session):
             try:
                 info = live.connect()
-            except RuntimeError:
-                emit({"kind": "status", "state": "unavailable"})
+            except RuntimeError as error:
+                emit(room_error_status(error))
             except (OSError, ValueError) as error:
                 emit({"kind": "status", "state": "retry", "error": type(error).__name__})
             else:

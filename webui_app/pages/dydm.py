@@ -18,6 +18,8 @@ STATUS = {
     "connected": "已连接，等待弹幕",
     "offline": "直播间未开播，正在等待",
     "unavailable": "暂未取得房间信息，正在重试",
+    "room_empty_response": "抖音房间接口返回空响应，正在重试",
+    "room_invalid_response": "抖音房间接口返回了无法读取的数据，正在重试",
     "retry": "请求失败，正在重试",
 }
 MAX_MESSAGES = 100
@@ -48,7 +50,10 @@ class Monitor:
                     continue
                 with self.lock:
                     if record.get("kind") == "status":
-                        self.status = STATUS.get(record.get("state"), self.status)
+                        label = STATUS.get(record.get("state"))
+                        if label:
+                            code = record.get("http_status")
+                            self.status = f"{label}（HTTP {code}）" if isinstance(code, int) else label
                     elif record.get("kind") == "chat" and record.get("content"):
                         self.count += 1
                         self.messages.append((

@@ -269,6 +269,8 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
         "connected": "已连接直播间，正在接收事件",
         "offline": "直播间未开播或已结束，等待重连",
         "unavailable": "暂未取得房间信息，等待重试",
+        "room_empty_response": "抖音房间接口返回空响应，等待重试",
+        "room_invalid_response": "抖音房间接口返回了无法读取的数据，等待重试",
         "retry": "请求失败，等待重试",
     }
     while True:
@@ -281,9 +283,12 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                     try:
                         record = json.loads(line)
                         if record["kind"] == "status":
-                            status = record["state"]
+                            state = record["state"]
+                            code = record.get("http_status")
+                            status = (state, code)
                             if status != previous_status:
-                                logger.info(f"DYDM 房间 {target}：{labels[status]}")
+                                detail = f"（HTTP {code}）" if isinstance(code, int) else ""
+                                logger.info(f"DYDM 房间 {target}：{labels[state]}{detail}")
                                 previous_status = status
                         else:
                             on_message(_dydm_event(record))

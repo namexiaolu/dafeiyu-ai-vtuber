@@ -63,6 +63,20 @@ def test_listener_dispatches_chat_from_worker(monkeypatch):
     child.stdin.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("room/enter 返回非 JSON: HTTP 200 enc=None len=0 head=b''",
+         {"kind": "status", "state": "room_empty_response", "http_status": 200}),
+        ("room/enter 返回非 JSON: HTTP 502 enc=None len=42 head=b'example'",
+         {"kind": "status", "state": "room_invalid_response", "http_status": 502}),
+        ("未取到房间信息: {}", {"kind": "status", "state": "unavailable"}),
+    ],
+)
+def test_room_errors_report_status_without_response_body(message, expected):
+    assert dydm_worker.room_error_status(RuntimeError(message)) == expected
+
+
 def test_poll_retries_then_delivers_chat_and_detects_end(monkeypatch):
     chat = {"kind": "chat", "user": "viewer", "content": "hello"}
     live = Mock(fetch_interval=500)
