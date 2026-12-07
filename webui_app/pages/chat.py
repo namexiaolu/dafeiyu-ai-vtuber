@@ -1,8 +1,66 @@
 """极简独立聊天页：即时消息视窗与复合交互坞（文本与麦克风对话）。"""
 from nicegui import ui
 
+from utils import live_history
 from utils.my_log import logger
 from webui_app.pages import PageConfig
+
+
+def build_live_history():
+    before = []
+    displayed = None
+
+    def render():
+        nonlocal displayed
+        rows = live_history.recent(before=before[-1] if before else None)
+        ids = [row["id"] for row in rows]
+        if ids == displayed:
+            return rows
+        displayed = ids
+        feed.clear()
+        with feed:
+            if not rows:
+                ui.label("暂无直播记录")
+            for row in rows:
+                ui.label(f'{row["stamp"].replace("T", " ")} · {row["name"]}').classes("text-sm text-slate-600")
+                ui.label(row["content"]).classes("whitespace-pre-wrap break-all w-full")
+        older.set_enabled(len(rows) == 100)
+        newer.set_enabled(bool(before))
+        return rows
+
+    def previous():
+        rows = render()
+        if len(rows) == 100:
+            before.append(rows[-1]["id"])
+            render()
+
+    def next_page():
+        if before:
+            before.pop()
+        render()
+
+    def open_history():
+        before.clear()
+        render()
+        dialog.open()
+
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-3xl"):
+        with ui.row().classes("w-full items-center"):
+            ui.label("直播对话记录").classes("font-semibold")
+            ui.space()
+            ui.button(icon="close", on_click=dialog.close).props("flat round").tooltip("关闭")
+        with ui.scroll_area().classes("w-full").style("height:55vh"):
+            feed = ui.column().classes("w-full gap-1")
+        with ui.row():
+            newer = ui.button("更新的记录", on_click=next_page).props("flat")
+            older = ui.button("更早的记录", on_click=previous).props("flat")
+
+    def refresh():
+        if dialog.value and not before:
+            render()
+
+    ui.button("直播对话记录", icon="history", on_click=open_history).props("flat dense")
+    ui.timer(2, refresh)
 
 
 def build_chat_tab(config, common, state, chat_log, card_css, switch_internal_css,
@@ -28,6 +86,7 @@ def build_chat_tab(config, common, state, chat_log, card_css, switch_internal_cs
                     ui.label('AI 对话与即时交互').style('font-size:14px;font-weight:600;color:#111827;')
 
                 with ui.row().classes('items-center gap-4'):
+                    build_live_history()
                     # 运行态状态指示
                     is_running = (state.running_flag == 1)
                     ui.label('● 服务运行中' if is_running else '○ 核心未运行').style(

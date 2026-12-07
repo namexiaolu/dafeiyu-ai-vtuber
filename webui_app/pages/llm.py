@@ -149,6 +149,11 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
 
                 input_chatgpt_preset = ui.input(label='预设', placeholder='用于指定一组预定义的设置，以便模型更好地适应特定的对话场景。', value=config.get("chatgpt", "preset")).style("width:500px") 
 
+            input_chatgpt_fallback_models = ui.textarea(
+                label="直播备用模型（按顺序，每行一个）",
+                value=config.get("chatgpt", "fallback_models") or "",
+            ).classes("w-full max-w-xl").tooltip("使用上面的 API 地址和密钥。添加备用模型后，直播回复使用非流式请求。")
+
     
     
     if config.get("webui", "show_card", "llm", "langchain_chatchat"):  
@@ -560,6 +565,7 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
 
         mapping["chatgpt"] = {
             "model": (select_chatgpt_model, 'str'),
+            "fallback_models": (input_chatgpt_fallback_models, 'str'),
             "temperature": (input_chatgpt_temperature, 'float'),
             "max_tokens": (input_chatgpt_max_tokens, 'int'),
             "top_p": (input_chatgpt_top_p, 'float'),

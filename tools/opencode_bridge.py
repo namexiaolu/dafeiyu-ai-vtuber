@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 import uuid
 
 import requests
@@ -10,6 +12,18 @@ from pydantic import BaseModel
 app = FastAPI()
 UPSTREAM = "http://127.0.0.1:4098"
 MODEL = "opencode/deepseek-v4.1-flash-free"
+CONFIG = Path(__file__).resolve().parents[1] / "config.json"
+
+
+def configured_models():
+    try:
+        settings = json.loads(CONFIG.read_text(encoding="utf-8"))["chatgpt"]
+        candidates = [settings.get("model") or MODEL, *(settings.get("fallback_models") or "").splitlines()]
+    except (OSError, ValueError, KeyError):
+        candidates = [MODEL]
+    return list(dict.fromkeys(
+        model.strip() for model in candidates if all(model.strip().partition("/")[::2]) and "/" in model
+    ))
 
 
 class CompletionRequest(BaseModel):
@@ -20,12 +34,12 @@ class CompletionRequest(BaseModel):
 
 @app.get("/v1/models")
 def models():
-    return {"object": "list", "data": [{"id": MODEL, "object": "model"}]}
+    return {"object": "list", "data": [{"id": model, "object": "model"} for model in configured_models()]}
 
 
 @app.post("/v1/chat/completions")
 def complete(request: CompletionRequest):
-    if request.model != MODEL or request.stream:
+    if request.model not in configured_models() or request.stream:
         raise HTTPException(400, "Select the configured OpenCode model and disable streaming.")
     auth = None
     if password := os.environ.get("OPENCODE_SERVER_PASSWORD"):
@@ -55,7 +69,7 @@ def complete(request: CompletionRequest):
             response = client.post(
                 f"{UPSTREAM}/session/{session_id}/message",
                 json={
-                    "model": dict(zip(("providerID", "modelID"), MODEL.split("/", 1))),
+                    "model": dict(zip(("providerID", "modelID"), request.model.split("/", 1))),
                     "agent": "live-reply",
                     "system": system,
                     "parts": [{"type": "text", "text": dialogue}],
@@ -85,7 +99,7 @@ def complete(request: CompletionRequest):
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex}",
         "object": "chat.completion",
-        "model": MODEL,
+        "model": request.model,
         "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],
     }
 

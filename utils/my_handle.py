@@ -19,6 +19,7 @@ from .audio import Audio
 from .gpt_model.gpt import GPT_MODEL
 from .my_log import logger
 from . import alarm
+from . import live_history
 from .message import build as build_message
 from .singing import SingingError, cover_path, generate_cover
 from .db import SQLiteDB
@@ -630,6 +631,8 @@ class My_handle(metaclass=SingletonMeta):
             resp_content (str): 显示的聊天内容的文本
         """
         try:
+            if data.get("live_dialogue") and data_type != My_handle.config.get("chat_type"):
+                live_history.record("answer", "大肥鱼", resp_content)
             if My_handle.config.get("talk", "show_chat_log") == True: 
                 if "ori_username" not in data:
                     data["ori_username"] = data["username"]
@@ -1573,7 +1576,10 @@ class My_handle(metaclass=SingletonMeta):
             
                 # 新增LLM需要在这里追加
                 chat_model_methods = {
-                    "chatgpt": lambda: self.chatgpt.get_gpt_resp(data["username"], data["content"]),
+                    "chatgpt": lambda: self.chatgpt.chat(
+                        data["content"], data["username"], notify=self.announce_model_status
+                    ) if data.get("live_dialogue") and My_handle.config.get("chatgpt", "fallback_models")
+                    else self.chatgpt.get_gpt_resp(data["username"], data["content"]),
                     "langchain_chatchat": lambda: self.langchain_chatchat.get_resp(data["content"]),
                     "zhipu": lambda: self.zhipu.get_resp(data["content"]),
                     "tongyi": lambda: self.tongyi.get_resp(data["content"]),
@@ -1979,6 +1985,8 @@ class My_handle(metaclass=SingletonMeta):
 
                 flush_stream_tail(tmp, cut_len)
                 if spoken_parts:
+                    if data.get("live_dialogue"):
+                        live_history.record("answer", "大肥鱼", "".join(spoken_parts), public=True)
                     message = build_message(
                         My_handle.config, "comment", data["username"], "".join(spoken_parts), whole_reply=True,
                     )
@@ -2974,6 +2982,10 @@ class My_handle(metaclass=SingletonMeta):
     """
 
     # 弹幕处理 直播间的弹幕消息会统一到此函数进行处理
+    def announce_model_status(self, content):
+        live_history.record("notice", "大肥鱼", content, public=True)
+        self.audio_synthesis_handle(build_message(My_handle.config, "comment", "大肥鱼", content, whole_reply=True))
+
     def comment_handle(self, data):
         """弹幕处理 直播间的弹幕消息会统一到此函数进行处理
 
@@ -3145,13 +3157,16 @@ class My_handle(metaclass=SingletonMeta):
                     # logger.info(f"翻译后：{content}")
 
             # 5、联网搜索
+            if data.get("live_dialogue") and content == data["content"]:
+                live_history.publish_comment(data["live_dialogue"])
             content = self.search_online_handle(content)
 
             data_json = {
                 "username": username,
                 "content": content,
                 "ori_username": data["username"],
-                "ori_content": data["content"]
+                "ori_content": data["content"],
+                "live_dialogue": data.get("live_dialogue", False),
             }
 
             """
@@ -3179,7 +3194,11 @@ class My_handle(metaclass=SingletonMeta):
                 logger.debug(f"data_json={data_json}")
                 
                 # 当前选用的LLM类型是否支持stream，并且启用stream
-                if "stream" in self.config.get(chat_type) and self.config.get(chat_type, "stream"):
+                failover_enabled = (
+                    chat_type == "chatgpt" and data_json["live_dialogue"]
+                    and self.config.get("chatgpt", "fallback_models")
+                )
+                if "stream" in self.config.get(chat_type) and self.config.get(chat_type, "stream") and not failover_enabled:
                     logger.warning("使用流式推理LLM")
                     self.set_thinking(True)
                     try:
@@ -3235,6 +3254,9 @@ class My_handle(metaclass=SingletonMeta):
                     resp_content = tmp
 
             self.write_to_comment_log(resp_content, {"username": username, "content": content})
+
+            if data_json["live_dialogue"]:
+                live_history.record("answer", "大肥鱼", resp_content, public=True)
 
             # 判断按键映射触发类型
             if My_handle.config.get("key_mapping", "type") == "回复" or My_handle.config.get("key_mapping", "type") == "弹幕+回复":
@@ -4147,6 +4169,9 @@ class My_handle(metaclass=SingletonMeta):
         timer.start()
 
     def process_data(self, data, timer_flag):
+        if timer_flag == "comment" and data.get("platform") not in (None, "talk"):
+            message_id = live_history.record("comment", data.get("username") or "观众", data.get("content"))
+            data = {**data, "live_dialogue": message_id}
         with self.data_lock:
             timer = self.timers.get(timer_flag)
             if timer is None or not timer.is_alive():

@@ -1,7 +1,8 @@
 import threading
+import time
 import traceback
 from collections import OrderedDict
-from copy import deepcopy
+from copy import copy, deepcopy
 import openai
 from packaging import version
 
@@ -37,7 +38,7 @@ class Chatgpt:
 
 
     # chatgpt相关
-    def chat(self, msg, sessionid):
+    def chat(self, msg, sessionid, notify=None):
         """
         ChatGPT 对话函数
         :param msg: 用户输入的消息
@@ -55,9 +56,11 @@ class Chatgpt:
             session['msg'][1] = {"role": "system", "content": "current time is:" + self.common.get_bj_time()}
 
             # 调用 ChatGPT 接口生成回复消息
-            message = self.chat_with_gpt(session['msg'])
+            message = self._reply_with_failover(session['msg'], notify) if notify else self.chat_with_gpt(session['msg'])
 
-            if message is None:
+            if not message:
+                if notify:
+                    session['msg'].pop()
                 return None
 
             # 如果返回的消息包含最大上下文长度限制，则删除超长上下文并重试
@@ -69,7 +72,7 @@ class Chatgpt:
                 del session['msg'][2:]
                 # 重试那一次自己会把 assistant 回复写回会话，所以这里必须直接返回，
                 # 再往下走会又 append 一遍，历史里留下两条一模一样的回复
-                return self.chat(msg, sessionid)
+                return self.chat(msg, sessionid, notify=notify)
 
             # 将 ChatGPT 返回的回复消息添加到会话中
             session['msg'].append({"role": "assistant", "content": message})
@@ -146,6 +149,35 @@ class Chatgpt:
                     Chatgpt.unsupported_sampling.add(key)
                 logger.warning(f"上游不接受参数 {dropped}，去掉后重试：{error}")
 
+    def _reply_with_failover(self, messages, notify):
+        primary = self.data_chatgpt["model"]
+        backups = self.data_chatgpt.get("fallback_models") or ""
+        models = list(dict.fromkeys([primary, *(line.strip() for line in backups.splitlines() if line.strip())]))
+        active = getattr(self, "active_model", primary)
+        if active in models:
+            index = models.index(active)
+            models = models[index:] + models[:index]
+        for index, model in enumerate(models):
+            if index:
+                time.sleep(3)
+            candidate = copy(self)
+            candidate.data_chatgpt = {**self.data_chatgpt, "model": model}
+            try:
+                answer = candidate.chat_with_gpt(messages)
+            except (openai.OpenAIError, AttributeError, IndexError, ValueError):
+                answer = None
+            if isinstance(answer, str) and answer.strip() and not answer.startswith("Your access was terminated"):
+                self.active_model = model
+                if getattr(self, "waiting_for_model", False):
+                    self.waiting_for_model = False
+                    notify("Token 已经充上了，请继续提问。")
+                return answer
+            logger.warning(f"直播回复模型不可用：{model}")
+            if not getattr(self, "waiting_for_model", False):
+                self.waiting_for_model = True
+                notify("Token 不足了，正在后台充钱，请稍等。")
+        return None
+
     def chat_with_gpt(self, messages):
         """
         使用 ChatGPT 接口生成回复消息
@@ -182,7 +214,7 @@ class Chatgpt:
 
                 resp = resp['choices'][0]['message']['content']
             else:
-                client = openai.OpenAI(base_url=openai.api_base, api_key=openai.api_key)
+                client = openai.OpenAI(base_url=openai.api_base, api_key=openai.api_key, max_retries=0)
                 # 调用 ChatGPT 接口生成回复消息
                 resp = self.create_completion(
                     client,
