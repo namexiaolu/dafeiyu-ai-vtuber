@@ -1,5 +1,6 @@
 import threading
 import time
+from types import SimpleNamespace
 import traceback
 from collections import OrderedDict
 from copy import copy, deepcopy
@@ -7,7 +8,7 @@ import openai
 from packaging import version
 
 from utils.common import Common
-from utils.model_fallbacks import configured_backups
+from utils.model_fallbacks import live_model_profiles
 from utils.my_log import logger
 
 
@@ -122,7 +123,7 @@ class Chatgpt:
         """取当前会话要发的采样参数；配置里没填或已被上游拒绝的项直接跳过。"""
         params = {}
         for key in self.SAMPLING_KEYS:
-            if key in Chatgpt.unsupported_sampling:
+            if (self.data_openai.get("api"), self.data_chatgpt.get("model"), key) in Chatgpt.unsupported_sampling:
                 continue
             value = self.data_chatgpt.get(key)
             if value is None or value == "":
@@ -147,27 +148,27 @@ class Chatgpt:
                     raise
                 for key in dropped:
                     params.pop(key, None)
-                    Chatgpt.unsupported_sampling.add(key)
-                logger.warning(f"上游不接受参数 {dropped}，去掉后重试：{error}")
+                    Chatgpt.unsupported_sampling.add((self.data_openai.get("api"), self.data_chatgpt.get("model"), key))
+                logger.warning(f"上游不接受参数 {dropped}，去掉后重试")
 
     def _model_candidates(self):
-        configs = [(self.data_chatgpt["model"], self.data_openai)]
-        configs.extend(
-            (slot["model"], {"api": slot["api"], "api_key": [slot.get("api_key") or "no-key"]})
-            for slot in configured_backups(self.data_chatgpt, self.data_openai)
-        )
-        active = getattr(self, "active_model_slot", 0) % len(configs)
-        for index in range(len(configs)):
-            slot = (active + index) % len(configs)
-            model, endpoint = configs[slot]
+        configs = list(live_model_profiles(self.data_chatgpt, self.data_openai))
+        active = getattr(self, "active_model_slot", None)
+        start = next((i for i, config in enumerate(configs) if config[0] == active), 0)
+        for index, (slot, settings, endpoint) in enumerate(configs[start:] + configs[:start]):
             if index:
                 time.sleep(3)
             candidate = copy(self)
-            candidate.data_chatgpt = {**self.data_chatgpt, "model": model}
+            candidate.data_chatgpt = settings
             candidate.data_openai = endpoint
             if slot:
                 candidate.current_key_index = 0
-            yield slot, model, candidate
+            yield slot, settings["model"], candidate
+
+    def _profile_messages(self, messages):
+        if not messages:
+            return messages
+        return [{"role": "system", "content": self.data_chatgpt.get("preset") or ""}, *messages[1:]]
 
     def _model_failed(self, model, notify):
         logger.warning(f"直播回复模型不可用：{model}")
@@ -184,7 +185,7 @@ class Chatgpt:
     def _reply_with_failover(self, messages, notify):
         for slot, model, candidate in self._model_candidates():
             try:
-                answer = candidate.chat_with_gpt(messages)
+                answer = candidate.chat_with_gpt(candidate._profile_messages(messages))
             except (openai.OpenAIError, AttributeError, IndexError, ValueError):
                 answer = None
             if isinstance(answer, str) and answer.strip() and not answer.startswith("Your access was terminated"):
@@ -348,7 +349,15 @@ class Chatgpt:
         try:
             for slot, model, candidate in self._model_candidates():
                 try:
-                    for chunk in candidate._stream_response(session["msg"]):
+                    messages = candidate._profile_messages(session["msg"])
+                    if candidate.data_chatgpt.get("stream", True):
+                        response = candidate._stream_response(messages)
+                    else:
+                        answer = candidate.chat_with_gpt(messages)
+                        response = (SimpleNamespace(choices=[
+                            SimpleNamespace(delta=SimpleNamespace(content=answer), finish_reason="stop"),
+                        ]),) if answer and not answer.startswith("Your access was terminated") else ()
+                    for chunk in response:
                         if not chunk.choices:
                             continue
                         content = chunk.choices[0].delta.content

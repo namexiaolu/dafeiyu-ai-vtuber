@@ -57,3 +57,37 @@ def test_streaming_failover_switches_before_first_text(monkeypatch):
     chunks = list(model.chat_stream("test", "streaming-fallback-test", notify=notices.append))
     assert [chunk.choices[0].delta.content for chunk in chunks] == ["成功"]
     assert notices == ["Token 不足了，正在后台充钱，请稍等。", "Token 已经充上了，请继续提问。"]
+
+
+def test_selected_order_reuses_each_profiles_settings(monkeypatch):
+    model = chatgpt.Chatgpt(
+        {"api": "https://main.test/v1", "api_key": ["main-key"]},
+        {"model": "main", "preset": "main preset", "stream": False, "temperature": 0.3,
+         "live_model_order": [2, 0, 1],
+         "fallback_endpoints": [{}, {
+             "api": "https://second.test/v1", "model": "second", "api_key": ["second-key"],
+             "preset": "second preset", "stream": True, "temperature": 0.8,
+         }]},
+    )
+    calls = []
+
+    def stream(candidate, messages):
+        calls.append((candidate.data_openai["api_key"], candidate.get_sampling_params(), messages[0]["content"]))
+        yield from ()
+
+    def complete(candidate, messages):
+        calls.append((candidate.data_openai["api_key"], candidate.get_sampling_params(), messages[0]["content"]))
+        return "主模型恢复回复"
+
+    monkeypatch.setattr(chatgpt.Chatgpt, "_stream_response", stream)
+    monkeypatch.setattr(chatgpt.Chatgpt, "chat_with_gpt", complete)
+    monkeypatch.setattr(chatgpt.time, "sleep", lambda _: None)
+    notices = []
+    chunks = list(model.chat_stream("test", "selected-order-test", notify=notices.append))
+
+    assert calls == [
+        (["second-key"], {"temperature": 0.8}, "second preset"),
+        (["main-key"], {"temperature": 0.3}, "main preset"),
+    ]
+    assert chunks[0].choices[0].delta.content == "主模型恢复回复"
+    assert model.active_model_slot == 0

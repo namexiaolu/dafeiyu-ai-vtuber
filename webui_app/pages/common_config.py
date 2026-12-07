@@ -7,6 +7,7 @@ import traceback
 from nicegui import ui
 
 from utils.my_log import logger
+from utils.model_fallbacks import MODEL_SLOTS, backup_slots, model_order
 from webui_app.config_store import update_config
 from webui_app.confirm import delete_button
 from webui_app.descriptions import show_card_desc
@@ -299,6 +300,24 @@ def build_common_config_tab(config, common, card_css, switch_internal_css, butto
             options=AUDIO_SYNTHESIS_TYPE_OPTIONS, 
             value=config.get("audio_synthesis_type")
         ).style("width:200px;").tooltip('选用的TTS类型，所有的文本内容最终都将通过此TTS进行语音合成')
+
+    with ui.row().classes('w-full').bind_visibility_from(select_chat_type, 'value', lambda value: value == 'chatgpt'):
+        model_settings = config.get("chatgpt") or {}
+        selected_order = model_order(model_settings)
+        profiles = [model_settings, *backup_slots(model_settings, config.get("openai") or {})]
+        choices = {
+            slot: f"{label} · {profiles[slot]['model']}"
+            if slot < len(profiles) and profiles[slot].get("model") else label
+            for slot, label in MODEL_SLOTS.items()
+        }
+        live_models = [
+            ui.select(
+                choices if index == 0 else {-1: "跳过", **choices},
+                label="首选模型" if index == 0 else f"第 {index + 1} 顺位",
+                value=selected_order[index] if index < len(selected_order) else (0 if index == 0 else -1),
+            ).classes('w-40')
+            for index in range(len(MODEL_SLOTS))
+        ]
 
     with ui.row():
         select_need_lang = ui.select(
@@ -1246,6 +1265,10 @@ def build_common_config_tab(config, common, card_css, switch_internal_css, butto
         config_data["platform"] = select_platform.value
         config_data["room_display_id"] = input_room_display_id.value
         config_data["chat_type"] = select_chat_type.value
+        order = [field.value for field in live_models if field.value in MODEL_SLOTS]
+        if len(order) != len(set(order)):
+            raise ValueError("直播模型顺序中每个模型只能选一次。")
+        config_data.setdefault("chatgpt", {})["live_model_order"] = order
         config_data["visual_body"] = select_visual_body.value
         config_data["need_lang"] = select_need_lang.value
         config_data["before_prompt"] = input_before_prompt.value

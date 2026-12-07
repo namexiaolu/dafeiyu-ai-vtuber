@@ -83,7 +83,7 @@ def test_legacy_names_keep_their_endpoint_and_structured_slots_take_precedence()
     primary = {"api": "https://primary.test/v1", "api_key": ["key"]}
     legacy = {"fallback_models": "first\nsecond\nthird\nfourth"}
     assert configured_backups(legacy, primary) == [
-        {"api": primary["api"], "api_key": "key", "model": model}
+        {"api": primary["api"], "api_key": ["key"], "model": model}
         for model in ("first", "second", "third")
     ]
     assert configured_backups({**legacy, "fallback_endpoints": []}, primary) == []

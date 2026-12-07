@@ -4,7 +4,7 @@ import asyncio
 from nicegui import ui
 
 from utils.my_log import logger
-from utils.model_fallbacks import MAX_BACKUPS, backup_slots, valid_api_url
+from utils.model_fallbacks import MAX_BACKUPS, api_keys, backup_slots, valid_api_url
 from utils.model_probe import stream_probe
 from webui_app.descriptions import show_card_desc
 from webui_app.helpers import common_textarea_handle, textarea_data_change
@@ -62,25 +62,23 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
         result.set_visibility(False)
 
     # 搜索模型：请求 /v1/models，把模型名回填到左边的模型框
-    async def search_chatgpt_models():
-        button_chatgpt_model_search.set_enabled(False)
+    async def search_models(api, keys, model, button):
+        button.disable()
         try:
             # 这是个 blocking 的 requests，放线程里跑，别把整个 webui 的事件循环卡住
             resp_json = await asyncio.to_thread(
-                common.get_openai_models, input_openai_api.value, textarea_openai_api_key.value
+                common.get_openai_models, api.value, keys.value
             )
         finally:
-            button_chatgpt_model_search.set_enabled(True)
+            button.enable()
 
         if resp_json["code"] != 200:
             ui.notify(position="top", type="negative", message=resp_json["msg"])
             return
 
         models = resp_json["models"]
-        options, selected = merge_model_options(models, select_chatgpt_model.value)
-        select_chatgpt_model.options = options
-        select_chatgpt_model.value = selected
-        select_chatgpt_model.update()
+        options, selected = merge_model_options(models, model.value)
+        model.set_options(options, value=selected)
 
         if selected and selected in models:
             message = f'取到 {len(models)} 个模型，当前是：{selected}（也可以直接手输）'
@@ -89,6 +87,42 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
         else:
             message = f'取到 {len(models)} 个模型，点下拉选一个，也可以直接手输'
         ui.notify(position="top", type="positive", message=message)
+
+    async def search_chatgpt_models():
+        await search_models(input_openai_api, textarea_openai_api_key, select_chatgpt_model,
+                            button_chatgpt_model_search)
+
+    def backup_editor(index, slot):
+        defaults = config.get("chatgpt") or {}
+        with ui.expansion(f"备用 {index}", value=bool(slot.get("model"))).classes("w-full"):
+            with ui.row().classes("w-full items-center gap-2"):
+                api = ui.input("API地址", placeholder="https://api.example.com/v1",
+                               value=slot.get("api", "")).classes("w-full sm:w-72")
+                keys = ui.textarea("API密钥", value="\n".join(api_keys(slot.get("api_key"))) if slot.get("api_key") else "",
+                                   placeholder="每行一个 API 密钥").classes("w-full sm:w-72")
+                model = ui.select(
+                    {slot["model"]: slot["model"]} if slot.get("model") else {},
+                    label="模型", value=slot.get("model") or None, with_input=True,
+                    new_value_mode="add-unique", clearable=True,
+                ).classes("w-full sm:w-56")
+
+                async def search():
+                    await search_models(api, keys, model, search_button)
+
+                search_button = ui.button("搜索模型", on_click=search, color=button_bottom_color).style(button_bottom_css)
+                model_test_button(lambda: (api.value, model.value, api_keys(keys.value)[0]))
+            with ui.row().classes("w-full items-center gap-2"):
+                fields = {
+                    key: ui.number(label, value=slot.get(key, defaults.get(key)),
+                                   precision=0 if key == "max_tokens" else None).classes("w-28")
+                    for key, label in (
+                        ("temperature", "温度"), ("max_tokens", "最大token数"), ("top_p", "top_p"),
+                        ("presence_penalty", "存在惩罚"), ("frequency_penalty", "频率惩罚"),
+                    )
+                }
+                preset = ui.input("预设", value=slot.get("preset", defaults.get("preset", ""))).classes("w-full sm:w-96")
+                stream = ui.switch("流式输出", value=slot.get("stream", defaults.get("stream", True)))
+        return api, model, keys, fields, preset, stream
 
 
     if config.get("webui", "show_card", "llm", "chatgpt"):
@@ -165,16 +199,7 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
                 ui.label("直播备用模型").classes("font-medium").tooltip("按 1 至 3 尝试。")
                 for index in range(MAX_BACKUPS):
                     slot = slots[index] if index < len(slots) else {}
-                    with ui.row().classes("w-full items-center gap-2"):
-                        ui.label(f"备用 {index + 1}").classes("w-full sm:w-20")
-                        api = ui.input("API 地址", placeholder="https://api.example.com/v1",
-                                       value=slot.get("api", "")).props("outlined dense").classes("w-full sm:w-72")
-                        model = ui.input("模型名", value=slot.get("model", "")).props(
-                            "outlined dense").classes("w-full sm:w-56")
-                        key = ui.input("API 密钥", value=slot.get("api_key", ""), password=True,
-                                       password_toggle_button=True).props("outlined dense").classes("w-full sm:w-56")
-                        model_test_button(lambda api=api, model=model, key=key: (api.value, model.value, key.value))
-                        fallback_fields.append((api, model, key))
+                    fallback_fields.append(backup_editor(index + 1, slot))
 
     
     
@@ -581,11 +606,17 @@ def build_llm_tab(config, common, card_css, switch_internal_css,
             openai_config["api"] = input_openai_api.value
             openai_config["api_key"] = common_textarea_handle(textarea_openai_api_key.value)
             slots = []
-            for index, (api_input, model_input, key_input) in enumerate(fallback_fields, start=1):
+            for index, (api_input, model_input, key_input, fields, preset, stream) in enumerate(fallback_fields, start=1):
                 api, model, key = ((field.value or "").strip() for field in (api_input, model_input, key_input))
                 if (api or model or key) and (not valid_api_url(api) or not model):
                     raise ValueError(f"备用 {index} 需要有效的 HTTP(S) API 地址和模型名")
-                slots.append({"api": api, "model": model, "api_key": key})
+                sampling = {name: float(field.value) for name, field in fields.items() if field.value is not None}
+                if "max_tokens" in sampling:
+                    sampling["max_tokens"] = int(sampling["max_tokens"])
+                slots.append({
+                    "api": api, "model": model, "api_key": common_textarea_handle(key),
+                    "preset": preset.value or "", "stream": bool(stream.value), **sampling,
+                })
             chatgpt_config = config_data.setdefault("chatgpt", {})
             chatgpt_config["fallback_endpoints"] = slots
             chatgpt_config.pop("fallback_models", None)

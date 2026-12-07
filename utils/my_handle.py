@@ -20,7 +20,7 @@ from .gpt_model.gpt import GPT_MODEL
 from .my_log import logger
 from . import alarm
 from . import live_history
-from .model_fallbacks import configured_backups
+from .model_fallbacks import uses_live_profiles
 from .message import build as build_message
 from .singing import SingingError, cover_path, generate_cover
 from .db import SQLiteDB
@@ -1579,7 +1579,7 @@ class My_handle(metaclass=SingletonMeta):
                 chat_model_methods = {
                     "chatgpt": lambda: self.chatgpt.chat(
                         data["content"], data["username"], notify=self.announce_model_status
-                    ) if data.get("live_dialogue") and configured_backups(
+                    ) if data.get("live_dialogue") and uses_live_profiles(
                         My_handle.config.get("chatgpt") or {}, My_handle.config.get("openai") or {}
                     )
                     else self.chatgpt.get_gpt_resp(data["username"], data["content"]),
@@ -1701,7 +1701,7 @@ class My_handle(metaclass=SingletonMeta):
                 chat_model_methods = {
                     "chatgpt": lambda: self.chatgpt.chat_stream(
                         data["content"], data["username"], notify=self.announce_model_status
-                    ) if data.get("live_dialogue") and configured_backups(
+                    ) if data.get("live_dialogue") and uses_live_profiles(
                         My_handle.config.get("chatgpt") or {}, My_handle.config.get("openai") or {}
                     ) else self.chatgpt.get_gpt_resp(data["username"], data["content"], stream=True),
                     "zhipu": lambda: self.zhipu.get_resp(data["content"], stream=True),
@@ -3204,7 +3204,10 @@ class My_handle(metaclass=SingletonMeta):
                 logger.debug(f"data_json={data_json}")
                 
                 # 当前选用的LLM类型是否支持stream，并且启用stream
-                if "stream" in self.config.get(chat_type) and self.config.get(chat_type, "stream"):
+                live_profiles = chat_type == "chatgpt" and data_json["live_dialogue"] and uses_live_profiles(
+                    self.config.get("chatgpt") or {}, self.config.get("openai") or {},
+                )
+                if live_profiles or self.config.get(chat_type, "stream"):
                     logger.warning("使用流式推理LLM")
                     self.set_thinking(True)
                     try:
