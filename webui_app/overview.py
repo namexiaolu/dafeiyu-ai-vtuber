@@ -12,10 +12,11 @@ from webui_app.helpers import AUDIO_SYNTHESIS_TYPE_OPTIONS
 from webui_app.options import CHAT_TYPE_OPTIONS, VISUAL_BODY_OPTIONS, platform_options
 from webui_app.theme import LINK, readable_on
 
-# 9 大核心工作区：总览 + 聊天 + 7 大业务配置域，单排平铺
+# 核心工作区按导航顺序排列。
 PAGE_LIST = [
     '总览',
     '聊天',
+    '抖音（DYDM）',
     '直播接入',
     '人设与大脑',
     '声音与表现',
@@ -31,7 +32,7 @@ OVERVIEW = '总览'
 
 
 def page_order():
-    """tab 条应有的顺序：总览打头，然后按 8 大工作区走。"""
+    """总览打头，随后按工作区顺序排列。"""
     return list(PAGE_LIST)
 
 INK = '#111827'
@@ -41,14 +42,14 @@ WARN = '#b45309'
 
 
 def group_of(tab_name):
-    """某个 tab 属于哪一组；8 大工作区自身即为顶层。"""
+    """工作区自身即为顶层。"""
     if tab_name in PAGE_LIST:
         return tab_name
     return OVERVIEW
 
 
 def build_nav_chips(select, accent, search=None, toggle=None):
-    """单排平铺的 8 大核心工作区导航。
+    """平铺核心工作区导航。
 
     彻底移除混杂在导航中间的不可点击一级文本标签，将 29 个碎片微 Tab 收敛为 8 个高内聚核心工作区。
     常驻单排，点击直达，无折行无视觉噪音。

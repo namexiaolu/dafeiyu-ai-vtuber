@@ -26,6 +26,7 @@ from webui_app.login import build_login, start_expiration_timer
 from webui_app.overview import OVERVIEW, build_nav_chips, build_overview_tab, page_order
 from webui_app.pages.assistant_anchor import build_assistant_anchor_tab
 from webui_app.pages.chat import build_chat_tab
+from webui_app.pages.dydm import build_dydm_tab
 from webui_app.pages.common_config import build_common_config_tab, validate_config, write_local_qa_file
 from webui_app.pages.copywriting import build_copywriting_tab
 from webui_app.pages.data_analysis import build_data_analysis_tab
@@ -546,12 +547,13 @@ def goto_func_page():
     # 运行日志的对话框也必须在建页时建好，点「运行日志」只是填内容 + 打开
     run_log = RunLog(lambda: log_file_path).build()
 
-    # 9 大核心工作区 tab 条已隐藏：导航由上方的单排工作区按钮负责，
+    # tab 条已隐藏：导航由上方的单排工作区按钮负责，
     # 这条只保留作 tab_panels 的绑定与 ?tab= 深链脚本 el.click() 的落点
     # （display:none 的元素程序化 click 依然生效）
     with ui.tabs().classes('w-full').style('display:none;') as tabs:
         overview_page = ui.tab('总览')
         chat_page = ui.tab('聊天')
+        dydm_page = ui.tab('抖音（DYDM）')
         live_connect_page = ui.tab('直播接入')
         brain_page = ui.tab('人设与大脑')
         voice_stage_page = ui.tab('声音与表现')
@@ -571,6 +573,9 @@ def goto_func_page():
         with ui.tab_panel(chat_page).style(tab_panel_css) as chat_panel:
             page_config_mappings.append(build_chat_tab(
                 config, common, state, chat_log, card_css, switch_internal_css, button_internal_color, button_internal_css))
+
+        with ui.tab_panel(dydm_page).style(tab_panel_css):
+            build_dydm_tab(config)
 
         with ui.tab_panel(live_connect_page).style(tab_panel_css) as live_connect_panel:
             page_config_mappings.append(build_common_config_tab(

@@ -22,6 +22,7 @@ BASELINE = pathlib.Path(__file__).resolve().parent / "webui_render_baseline.json
 KNOWN_TABS = [
     "总览",
     "聊天",
+    "抖音（DYDM）",
     "直播接入",
     "人设与大脑",
     "声音与表现",
@@ -37,6 +38,7 @@ def ui_root(tmp_path_factory):
     """在进程内构建整个 webui，返回元素树根。"""
     cfg = tmp_path_factory.mktemp("uicfg") / "config.json"
     data = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    data.update(platform="dy", room_display_id="278333", audio_synthesis_type="fish_audio")
     # 别让「自动运行」在测试里真把 main.py 拉起来
     data.setdefault("webui", {})["auto_run"] = False
     data.setdefault("login", {})["enable"] = False
