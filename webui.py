@@ -1,6 +1,7 @@
-from nicegui import ui, app
+from nicegui import ui, app, run, background_tasks
 import sys, os, json
 import traceback
+import subprocess
 from pathlib import Path
 
 from utils.my_log import logger
@@ -630,6 +631,43 @@ def goto_func_page():
                     '会先停掉正在运行的直播程序，再用当前配置重新拉起 webui；'
                     '没点「保存配置」的改动会全部丢失。')
 
+    async def end_broadcast():
+        farewell_button.disable()
+        try:
+            ui.notify('正在播放下播告别，请稍等。', type='info')
+            api_ip = config.get("api_ip")
+            if api_ip == "0.0.0.0":
+                api_ip = "127.0.0.1"
+            result = await common.send_async_request(
+                f'http://{api_ip}:{config.get("api_port")}/farewell', "POST", timeout=100,
+            )
+            if not isinstance(result, dict) or result.get("code") != 200:
+                detail = result.get("message") if isinstance(result, dict) else None
+                ui.notify(detail or '无法联系主播程序，请检查主播是否正在运行。', type='negative')
+                return
+            ui.notify('告别已播完。直播伴侣若弹出结束确认，请在直播伴侣中确认。', type='info', timeout=10000)
+            script = Path(__file__).resolve().parent / 'tools' / 'stop-broadcaster.ps1'
+            stopped = await run.io_bound(
+                subprocess.run,
+                ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-KeepWebUI'],
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                timeout=90,
+            )
+            if stopped.returncode:
+                ui.notify('下播流程未完成，请检查直播伴侣或 OBS 的确认窗口。', type='warning')
+                return
+            state.running_flag = False
+            ui.notify('已完成下播。', type='positive')
+        except (OSError, subprocess.SubprocessError):
+            logger.exception('下播流程失败')
+            ui.notify('无法完成下播，请检查直播伴侣和 OBS。', type='negative')
+        finally:
+            farewell_button.enable()
+
+    def ask_farewell():
+        confirm.ask('确认下播？', lambda: background_tasks.create(end_broadcast()),
+                    '大肥鱼会先和观众道别，播完后结束直播。')
+
     ops_open = False
 
     def switch_ops():
@@ -669,6 +707,8 @@ def goto_func_page():
                 button_run = ui.button('一键运行', on_click=lambda: run_external_program(config), color=button_bottom_color).style(button_bottom_css).tooltip("运行main.py")
                 # 创建一个按钮，用于停止正在运行的程序
                 button_stop = ui.button("停止运行", on_click=ask_stop, color=button_bottom_color).style(button_bottom_css).tooltip("停止运行main.py")
+                farewell_button = ui.button('下播', icon='stop_circle', on_click=ask_farewell,
+                                            color='negative').props('outline dense no-caps')
                 # 运行结果原先只有一条会自行消失的 toast，出问题得自己去翻文件（走查 audit-3）
                 ui.button('运行日志', icon='receipt_long', on_click=run_log.open,
                           color=button_bottom_color).style(button_bottom_css).tooltip(

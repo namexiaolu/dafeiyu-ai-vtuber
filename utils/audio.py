@@ -331,6 +331,8 @@ class Audio:
     async def message_queue_thread(self):
         logger.info("创建音频合成消息队列线程")
         while True:  # 无限循环，直到队列为空时退出
+            playback_completion = None
+            queued = False
             try:
                 # 获取线程锁，避免同时操作
                 with Audio.message_queue_lock:
@@ -339,6 +341,10 @@ class Audio:
                         Audio.message_queue_not_empty.wait()  # 阻塞直到列表非空
                     message = Audio.message_queue.pop(0)
                 logger.debug(message)
+                playback_completion = message.get("playback_completion")
+                if playback_completion is not None and playback_completion.cancelled():
+                    playback_completion = None
+                    continue
 
                 # 此处的message数据，是等待合成音频的数据，此数据经过了优先级排队在此线程中被取出，即将进行音频合成。
                 # 由于有些对接的项目自带音频播放功能，所以为保留相关机制的情况下做对接，此类型的对接源码应写于此处
@@ -355,7 +361,7 @@ class Audio:
                     if message["content"] != "":
                         await self.metahuman_stream_api(message['content'])
                 elif message.get("whole_reply"):
-                    await asyncio.wait_for(self.my_play_voice(message), timeout=30)
+                    queued = await asyncio.wait_for(self.my_play_voice(message), timeout=30)
                 else:
                     # 合成音频并插入待播放队列
                     await self.my_play_voice(message)
@@ -371,6 +377,9 @@ class Audio:
                 logger.warning("回复语音合成超时，继续处理下一条")
             except Exception as e:
                 logger.error(traceback.format_exc())
+            finally:
+                if playback_completion is not None and not queued and playback_completion.set_running_or_notify_cancel():
+                    playback_completion.set_result(False)
 
 
     # 调用so-vits-svc的api
@@ -626,6 +635,8 @@ class Audio:
             """根据 data_json 的 'type' 键返回优先级，未定义的 type 或缺失 'type' 键将返回 None"""
             # 检查 data_json 是否包含 'type' 键且该键的值在 priority_mapping 中
             audio_type = data_json.get("type")
+            if audio_type == "farewell":
+                return float("inf")
             return priority_mapping.get(audio_type, None)
 
         # 查找插入位置
@@ -643,7 +654,7 @@ class Audio:
                 for i in range(len(Audio.message_queue) - 1, -1, -1):
                     priority_level = get_priority_level(Audio.message_queue[i])
                     if priority_level is not None:
-                        item_priority = int(priority_level)
+                        item_priority = priority_level if priority_level == float("inf") else int(priority_level)
                         # 确保比较时排除未定义类型的元素
                         if item_priority is not None and item_priority >= new_data_priority:
                             # 如果找到一个元素，其优先级小于或等于新数据，则将新数据插入到此元素之后
@@ -677,7 +688,7 @@ class Audio:
                 for i in range(len(Audio.voice_tmp_path_queue) - 1, -1, -1):
                     priority_level = get_priority_level(Audio.voice_tmp_path_queue[i])
                     if priority_level is not None:
-                        item_priority = int(priority_level)
+                        item_priority = priority_level if priority_level == float("inf") else int(priority_level)
                         # 确保比较时排除未定义类型的元素
                         if item_priority is not None and item_priority >= new_data_priority:
                             # 如果找到一个元素，其优先级小于或等于新数据，则将新数据插入到此元素之后
@@ -697,7 +708,10 @@ class Audio:
                 Audio.voice_tmp_path_queue.insert(insert_position, data_json)
 
                 # 待播放音频数量大于首次播放阈值 且 处于首次播放情况下：
-                if len(Audio.voice_tmp_path_queue) >= int(self.config.get("filter", "voice_tmp_path_queue_min_start_play")) and \
+                if data_json.get("type") == "farewell":
+                    Audio.voice_tmp_path_queue_not_empty_flag = True
+                    Audio.voice_tmp_path_queue_not_empty.notify()
+                elif len(Audio.voice_tmp_path_queue) >= int(self.config.get("filter", "voice_tmp_path_queue_min_start_play")) and \
                     Audio.voice_tmp_path_queue_not_empty_flag is False:
                     Audio.voice_tmp_path_queue_not_empty_flag = True
                     # 生产者通过notify()通知消费者列表中有新的消息
@@ -1273,6 +1287,8 @@ class Audio:
 
             if "insert_index" in message:
                 data_json["insert_index"] = message["insert_index"]
+            if message.get("playback_completion") is not None:
+                data_json["playback_completion"] = message["playback_completion"]
 
             # 区分消息类型是否是 回复xxx 并且 关闭了变声
             if message["type"] == "reply":
@@ -1294,7 +1310,7 @@ class Audio:
 
             # 是否开启了音频播放，如果没开，则不会传文件路径给播放队列
             if self.config.get("play_audio", "enable"):
-                self.data_priority_insert("待播放音频列表", data_json)
+                return self.data_priority_insert("待播放音频列表", data_json)["code"] == 200
 
             return True
 
@@ -1313,9 +1329,7 @@ class Audio:
         
         logger.info(f"[{message['tts_type']}]合成成功，合成内容：【{message['content']}】，音频存储在 {voice_tmp_path}")
                  
-        await voice_change_and_put_to_queue(message, voice_tmp_path)  
-
-        return True
+        return await voice_change_and_put_to_queue(message, voice_tmp_path)
 
     # 音频变速
     def audio_speed_change(self, audio_path, speed_factor=1.0, pitch_factor=1.0):
@@ -1390,6 +1404,8 @@ class Audio:
                 logger.error("pygame mixer_normal初始化失败，普通音频将无法正常播放，请检查声卡是否正常！")
 
             while True:
+                playback_completion = None
+                played = False
                 try:
                     # 获取线程锁，避免同时操作
                     with Audio.voice_tmp_path_queue_lock:
@@ -1400,6 +1416,10 @@ class Audio:
                     
                     logger.debug(f"普通音频播放队列 即将播放音频 data_json={data_json}")
 
+                    playback_completion = data_json.get("playback_completion")
+                    if playback_completion is not None and not playback_completion.set_running_or_notify_cancel():
+                        playback_completion = None
+                        continue
                     voice_tmp_path = data_json["voice_path"]
 
                     # 点歌走独立通道在后台放，不阻塞这条队列：后面的回复照常播，歌只是被压低音量
@@ -1602,6 +1622,7 @@ class Audio:
                                 if data_json.get("temp_file") and not resume_scheduled:
                                     self._remove_quietly(voice_tmp_path)
                                 
+                                played = True
                                 await self.send_audio_play_info_to_callback()
                             except Exception as e:
                                 # 以前这里只捕 pygame.error，因为 mixer.music.load 读不到
@@ -1619,6 +1640,8 @@ class Audio:
                 except Exception as e:
                     logger.error(traceback.format_exc())
                 finally:
+                    if playback_completion is not None:
+                        playback_completion.set_result(played)
                     Audio.normal_playing_song = False
                     Audio.normal_playing_voice = False
                     with Audio.song_queue_lock:

@@ -66,6 +66,18 @@ def test_equal_priority_keeps_arrival_order(audio):
     assert [m["content"] for m in Audio.message_queue] == ["先到的礼物", "同级的定时任务"]
 
 
+def test_farewell_precedes_ordinary_audio_and_releases_prebuffer(audio):
+    audio.config.config["filter"]["voice_tmp_path_queue_min_start_play"] = 10
+    Audio.voice_tmp_path_queue.append({"type": "gift", "voice_path": "gift.mp3"})
+    audio.data_priority_insert("等待合成消息", msg("gift", "普通播报"))
+    audio.data_priority_insert("等待合成消息", msg("farewell", "下次见"))
+    audio.data_priority_insert("待播放音频列表", {"type": "farewell", "voice_path": "farewell.mp3"})
+
+    assert [item["type"] for item in Audio.message_queue] == ["farewell", "gift"]
+    assert [item["type"] for item in Audio.voice_tmp_path_queue] == ["farewell", "gift"]
+    assert Audio.voice_tmp_path_queue_not_empty_flag
+
+
 def test_full_replies_are_queued_as_single_items_in_order(audio):
     replies = ["你好！欢迎你。", "第二条。接着放。", "第三条。"]
     for reply in replies:

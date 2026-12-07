@@ -1,4 +1,4 @@
-﻿param([switch]$DryRun)
+﻿param([switch]$DryRun, [switch]$KeepWebUI)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -78,6 +78,7 @@ $services = [ordered]@{
     '口型服务' = 'tools\songroom_lipsync.py'
 }
 foreach ($label in $services.Keys) {
+    if ($KeepWebUI -and $services[$label] -eq 'webui.py') { continue }
     try {
         Stop-ProjectPython $label $services[$label]
     } catch {

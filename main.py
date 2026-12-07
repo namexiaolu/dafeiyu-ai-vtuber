@@ -19,6 +19,7 @@ import speech_recognition as sr
 from aip import AipSpeech
 import signal
 import time
+from concurrent.futures import Future
 
 from utils.my_log import logger
 from utils.common import Common
@@ -27,6 +28,11 @@ from utils.my_handle import My_handle
 from utils.platforms import start_platform_listen
 import utils.my_global as my_global
 from utils.live2d_server import create_live2d_server
+from utils import live_history
+from utils.message import build as build_message
+
+
+FAREWELL_TEXT = "今天的大肥鱼就陪大家到这里啦。谢谢每一位来海底大厅坐坐的朋友。没来得及聊完的话，我们下次接着说。照顾好自己，下次见呀！"
 
 r"""
 	___ _                       
@@ -181,6 +187,41 @@ def start_server():
                 allow_methods=["*"],
                 allow_headers=["*"],
             )
+
+            farewell_lock = asyncio.Lock()
+
+            @app.post("/farewell")
+            async def farewell():
+                if farewell_lock.locked():
+                    return CommonResult(code=-1, message="下播告别正在进行。")
+                if (not config.get("play_audio", "enable") or config.get("play_audio", "player") != "pygame"
+                        or config.get("audio_synthesis_type") in (None, "none")
+                        or config.get("visual_body") in {
+                            "metahuman_stream", "xuniren", "EasyAIVtuber", "digital_human_video_player",
+                            "live2d_TTS_LLM_GPT_SoVITS_Vtuber",
+                        }):
+                    return CommonResult(code=-1, message="请启用本机 pygame 播放和主播配音后重试。")
+                async with farewell_lock:
+                    completion = Future()
+                    message = build_message(
+                        config, "farewell", "大肥鱼", FAREWELL_TEXT, whole_reply=True, playback_completion=completion,
+                    )
+                    try:
+                        queued = my_handle.audio.data_priority_insert("等待合成消息", message)
+                        if queued["code"] != 200:
+                            return CommonResult(code=-1, message="告别语音排队失败，直播仍在运行。")
+                        played = await asyncio.wait_for(asyncio.wrap_future(completion), timeout=90)
+                    except asyncio.TimeoutError:
+                        return CommonResult(code=-1, message="等待告别语音超时，直播仍在运行。")
+                    except Exception:
+                        logger.exception("下播告别失败")
+                        return CommonResult(code=-1, message="告别语音播放失败，直播仍在运行。")
+                    finally:
+                        completion.cancel()
+                    if not played:
+                        return CommonResult(code=-1, message="告别语音播放失败，直播仍在运行。")
+                    live_history.record("notice", "大肥鱼", FAREWELL_TEXT, public=True)
+                    return CommonResult(code=200, message="告别语音已播完。")
 
             # 定义POST请求路径和处理函数
             @app.post("/send")
