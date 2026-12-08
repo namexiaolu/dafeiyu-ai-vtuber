@@ -36,8 +36,10 @@ MAX_EVENTS = 200
 
 
 class Monitor:
-    def __init__(self, target):
+    def __init__(self, target, chat_log, config):
         self.target = str(target)
+        self.chat_log = chat_log
+        self.config = config
         self.process = subprocess.Popen(
             [sys.executable, "-X", "utf8", str(WORKER), self.target],
             stdin=subprocess.PIPE,
@@ -102,6 +104,20 @@ class Monitor:
                                 datetime.now().strftime("%H:%M:%S"),
                             )
                         )
+                        if self.config.get("talk", "show_chat_log"):
+                            self.chat_log.add(
+                                {
+                                    "type": "live",
+                                    "data": {
+                                        "event_type": KIND_LABELS[kind],
+                                        "username": record.get("user") or "直播间",
+                                        "content": record["content"],
+                                        "timestamp": datetime.now().strftime(
+                                            "%Y-%m-%d %H:%M:%S"
+                                        ),
+                                    },
+                                }
+                            )
                     elif kind in {"like", "rank", "stream_adaptation", "control"}:
                         self.counts[kind] += 1
         finally:
@@ -166,7 +182,7 @@ def _counter_text(counts):
     )
 
 
-def build_dydm_tab(config):
+def build_dydm_tab(config, chat_log):
     monitor = None
     last_seen = 0
 
@@ -176,7 +192,7 @@ def build_dydm_tab(config):
             return
         try:
             target = _room_target(room.value)
-            next_monitor = Monitor(target)
+            next_monitor = Monitor(target, chat_log, config)
         except ValueError as error:
             ui.notify(str(error), type="warning")
             return

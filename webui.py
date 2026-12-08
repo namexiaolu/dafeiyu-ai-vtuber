@@ -580,7 +580,7 @@ def goto_func_page():
                 config, common, state, chat_log, card_css, switch_internal_css, button_internal_color, button_internal_css))
 
         with ui.tab_panel(dydm_page).style(tab_panel_css):
-            build_dydm_tab(config)
+            build_dydm_tab(config, chat_log)
 
         with ui.tab_panel(live_connect_page).style(tab_panel_css) as live_connect_panel:
             page_config_mappings.append(build_common_config_tab(

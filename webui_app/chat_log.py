@@ -32,17 +32,27 @@ class ChatLog:
         scroll_area.scroll_to(percent=1, duration=0.2)
 
     def add(self, data_json):
-        if data_json.get("type") != "llm":
+        message_type = data_json.get("type")
+        if message_type not in {"llm", "live"}:
             return
 
         data = data_json["data"]
-        is_question = data["content_type"] == "question"
-        message = {
-            "content": data["content"],
-            "name": data["username"] if is_question else data["type"],
-            "stamp": data["timestamp"],
-            "avatar": "https://robohash.org/ui" if is_question else "http://127.0.0.1:8081/favicon.ico",
-        }
+        if message_type == "live":
+            message = {
+                "content": data["content"],
+                "name": f'{data["username"]} · {data["event_type"]}',
+                "stamp": data["timestamp"],
+                "avatar": data.get("avatar") or "https://robohash.org/ui",
+            }
+        else:
+            is_question = data["content_type"] == "question"
+            message = {
+                "content": data["content"],
+                "name": data["username"] if is_question else data["type"],
+                "stamp": data["timestamp"],
+                "avatar": data.get("user_face")
+                or ("https://robohash.org/ui" if is_question else "http://127.0.0.1:8081/favicon.ico"),
+            }
         # 先入历史：一个页面都没打开时收到的弹幕，等页面打开后还能看见
         self.messages.append(message)
 

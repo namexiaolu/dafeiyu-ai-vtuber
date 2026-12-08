@@ -113,8 +113,8 @@ def test_history_and_panel_capped(boxes):
     assert rendered(box)[-1] == f"弹幕{MAX_MESSAGES + 19}"
 
 
-def test_non_llm_callback_is_ignored(boxes):
-    """/callback 也会收到别的类型，面板只认 llm。"""
+def test_unknown_callback_type_is_ignored(boxes):
+    """面板只接受统一事件总线里的 llm 与 live 事件。"""
     log = ChatLog()
     box = boxes()
     log.mount(box)
@@ -123,6 +123,28 @@ def test_non_llm_callback_is_ignored(boxes):
 
     assert rendered(box) == []
     assert len(log.messages) == 0
+
+
+def test_live_event_is_shown_in_chat_log(boxes):
+    """独立抖音监听器发布的事件要同步到聊天页。"""
+    log = ChatLog()
+    box = boxes()
+    log.mount(box)
+
+    log.add(
+        {
+            "type": "live",
+            "data": {
+                "event_type": "弹幕",
+                "username": "观众",
+                "content": "从监听器同步来的弹幕",
+                "timestamp": "2026-12-08 10:50:18",
+            },
+        }
+    )
+
+    assert rendered(box) == ["从监听器同步来的弹幕"]
+    assert log.messages[-1]["name"] == "观众 · 弹幕"
 
 
 def test_empty_panel_shows_placeholder(boxes):
