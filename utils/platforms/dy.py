@@ -265,6 +265,7 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
         return
     logger.info(f"DYDM 正在监听抖音房间 {target}")
     previous_status = None
+    previous_auth = None
     labels = {
         "connected": "已连接直播间，正在接收事件",
         "offline": "直播间未开播或已结束，等待重连",
@@ -282,7 +283,13 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                 for line in child.stdout:
                     try:
                         record = json.loads(line)
-                        if record["kind"] == "status":
+                        if record["kind"] == "auth":
+                            saved_session = bool(record.get("saved_session"))
+                            if saved_session != previous_auth:
+                                mode = "已载入扫码会话" if saved_session else "匿名"
+                                logger.info(f"DYDM 房间 {target}：{mode}")
+                                previous_auth = saved_session
+                        elif record["kind"] == "status":
                             state = record["state"]
                             code = record.get("http_status")
                             status = (state, code)

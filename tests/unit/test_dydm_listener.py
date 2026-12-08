@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from tools import dydm_worker
+from tools import dydm_login
 from utils.platforms import dy
 
 
@@ -75,6 +76,24 @@ def test_listener_dispatches_chat_from_worker(monkeypatch):
 )
 def test_room_errors_report_status_without_response_body(message, expected):
     assert dydm_worker.room_error_status(RuntimeError(message)) == expected
+
+
+def test_saved_douyin_session_is_scoped_and_ignores_expired_cookies(tmp_path, monkeypatch):
+    from requests import Session
+
+    monkeypatch.setattr(dydm_login, "SESSION_PATH", tmp_path / "session.json")
+    cookie = {
+        "name": "sessionid", "value": "test", "domain": ".douyin.com",
+        "path": "/", "secure": True, "expires": -1,
+    }
+    with Session() as session:
+        assert not dydm_login.apply_saved_session(session)
+        dydm_login.save_session([
+            cookie, {**cookie, "name": "expired", "expires": 1},
+            {**cookie, "name": "other", "domain": "example.com"},
+        ])
+        assert dydm_login.apply_saved_session(session)
+        assert [(item.name, item.domain) for item in session.cookies] == [("sessionid", ".douyin.com")]
 
 
 def test_poll_retries_then_delivers_chat_and_detects_end(monkeypatch):

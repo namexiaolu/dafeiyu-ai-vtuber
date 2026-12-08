@@ -59,6 +59,8 @@ git -C .venv/DYDM checkout --detach 16c04ef87631cac64812b6789628c1b5e5e28577
 
 DYDM 使用项目环境的 `requests` 和 `brotli`，二者已在 `core+platform.lock.txt` 中。
 
+可在后台「抖音（DYDM）」点「扫码登录」，在新打开的 Chrome 窗口登录抖音。扫码会话保存在当前 Windows 用户的本地应用数据目录。重新开始监听即可使用，主播进程重连时也会读取。页面上的「已载入扫码会话」表示本机已加载会话，房间连接状态另行显示。
+
 ## 仓库里不含的东西
 
 API Key、大肥鱼模型、弹幕监听程序、歌曲文件都不在仓库里，需要你自己准备。`config.json` 里所有 Key 都是空的，填你自己的就行。

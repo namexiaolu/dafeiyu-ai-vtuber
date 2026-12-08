@@ -9,6 +9,11 @@ import sys
 import threading
 import time
 
+if __package__:
+    from .dydm_login import apply_saved_session
+else:
+    from dydm_login import apply_saved_session
+
 
 CHECKOUT = Path(__file__).resolve().parents[1] / ".venv" / "DYDM"
 ROOM_RESPONSE_ERROR = re.compile(r"^room/enter 返回非 JSON: HTTP (\d{3}) enc=\S+ len=(\d+)")
@@ -56,6 +61,7 @@ def run(client, target, emit):
     while True:
         live = client.DouyinLive(target, verbose=False)
         with contextlib.closing(live.session):
+            emit({"kind": "auth", "saved_session": apply_saved_session(live.session)})
             try:
                 info = live.connect()
             except RuntimeError as error:

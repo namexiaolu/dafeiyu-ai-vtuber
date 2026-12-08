@@ -8,12 +8,14 @@ import subprocess
 import sys
 from threading import Lock, Thread
 
-from nicegui import context, ui
+from nicegui import context, run, ui
 
 from utils.platforms.dy import _room_target
 
 
 WORKER = Path(__file__).resolve().parents[2] / "tools" / "dydm_worker.py"
+LOGIN_SCRIPT = WORKER.with_name("dydm_login.py")
+login_running = Lock()
 STATUS = {
     "connected": "已连接，等待弹幕",
     "offline": "直播间未开播，正在等待",
@@ -39,6 +41,7 @@ class Monitor:
         self.status = "正在连接"
         self.done = False
         self.stopping = False
+        self.auth = None
         Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -49,7 +52,9 @@ class Monitor:
                 except ValueError:
                     continue
                 with self.lock:
-                    if record.get("kind") == "status":
+                    if record.get("kind") == "auth":
+                        self.auth = bool(record.get("saved_session"))
+                    elif record.get("kind") == "status":
                         label = STATUS.get(record.get("state"))
                         if label:
                             code = record.get("http_status")
@@ -84,6 +89,27 @@ class Monitor:
 def build_dydm_tab(config):
     monitor = None
     last_seen = 0
+
+    async def login():
+        if not login_running.acquire(blocking=False):
+            ui.notify("扫码窗口已打开。")
+            return
+        login_button.disable()
+        try:
+            ui.notify("请在新打开的抖音窗口完成扫码。")
+            result = await run.io_bound(
+                subprocess.run, [sys.executable, "-X", "utf8", str(LOGIN_SCRIPT)],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=215,
+            )
+            if result and result.returncode == 0:
+                ui.notify("抖音会话已保存。重新开始监听可立即使用。", type="positive")
+            else:
+                ui.notify("扫码未完成，请检查 Chrome 并重试。", type="warning")
+        except (OSError, subprocess.SubprocessError):
+            ui.notify("无法打开抖音扫码窗口。", type="negative")
+        finally:
+            login_running.release()
+            login_button.enable()
 
     def start():
         nonlocal monitor, last_seen
@@ -126,7 +152,9 @@ def build_dydm_tab(config):
     def refresh():
         nonlocal last_seen
         state, total, records, done = monitor.snapshot()
-        status.set_text(state)
+        auth = monitor.auth
+        mode = " · 已载入扫码会话" if auth else " · 匿名" if auth is False else ""
+        status.set_text(state + mode)
         count.set_text(f"{total} 条弹幕")
         if total > last_seen:
             placeholder.set_visibility(False)
@@ -151,6 +179,7 @@ def build_dydm_tab(config):
                 "outlined dense"
             ).classes("w-full sm:w-72")
             room.on("keydown.enter", start)
+            login_button = ui.button("扫码登录", icon="qr_code", on_click=login).props("outline")
             start_button = ui.button("开始监听", icon="play_arrow", on_click=start)
             stop_button = ui.button("停止监听", icon="stop", on_click=stop).props("outline")
             stop_button.disable()
