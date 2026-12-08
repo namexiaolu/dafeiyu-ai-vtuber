@@ -380,6 +380,10 @@ html,body{background:#f1f5f9;}
     }
 
     var want = new URLSearchParams(location.search).get('tab');
+    if (want === '抖音（DYDM）') {
+        want = '抖音（内置）';
+        history.replaceState(null, '', '?tab=' + encodeURIComponent(want));
+    }
     if (want) {
         var tries = 0;
         var timer = setInterval(function () {
