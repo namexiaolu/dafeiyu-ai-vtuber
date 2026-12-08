@@ -554,7 +554,7 @@ def goto_func_page():
     with ui.tabs().classes('w-full').style('display:none;') as tabs:
         overview_page = ui.tab('总览')
         chat_page = ui.tab('聊天')
-        dydm_page = ui.tab('抖音（DYDM）')
+        dydm_page = ui.tab('抖音（内置）')
         live_connect_page = ui.tab('直播接入')
         brain_page = ui.tab('人设与大脑')
         voice_stage_page = ui.tab('声音与表现')

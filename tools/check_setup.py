@@ -105,11 +105,15 @@ def main():
     if js.exists() and name and name not in js.read_text("utf-8", "replace"):
         warn(f"Live2D/js/model_name.js 里的模型名和配置（{name}）不一致", "两处要改成同一个模型名")
     if plat == "dydm":
-        checkout = ROOT / ".venv" / "DYDM"
-        if all((checkout / name).is_file() for name in ("client.py", "proto.py")):
-            ok("DYDM 弹幕监听已就位")
+        worker = ROOT / "tools" / "dydm_worker.py"
+        sign_files = [
+            ROOT / "tools" / "douyin_sign_cli.js",
+            ROOT / "tools" / "douyin_sign.js",
+        ]
+        if worker.is_file() and all(path.is_file() for path in sign_files) and shutil.which("node"):
+            ok("抖音内置弹幕监听已就位")
         else:
-            fail("找不到 .venv/DYDM", "按 README 安装 DYDM")
+            fail("内置抖音弹幕依赖不完整", "安装 Node.js，并从 GitHub 重新下载完整项目")
     songs = list((ROOT / "song").glob("*.mp3")) if (ROOT / "song").exists() else []
     ok(f"本地歌曲 {len(songs)} 首（没有也行，点歌会去网易云搜）")
 

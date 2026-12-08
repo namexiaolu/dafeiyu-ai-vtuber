@@ -16,7 +16,7 @@ from webui_app.theme import LINK, readable_on
 PAGE_LIST = [
     '总览',
     '聊天',
-    '抖音（DYDM）',
+    '抖音（内置）',
     '直播接入',
     '人设与大脑',
     '声音与表现',

@@ -22,7 +22,7 @@ BASELINE = pathlib.Path(__file__).resolve().parent / "webui_render_baseline.json
 KNOWN_TABS = [
     "总览",
     "聊天",
-    "抖音（DYDM）",
+    "抖音（内置）",
     "直播接入",
     "人设与大脑",
     "声音与表现",

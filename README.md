@@ -25,7 +25,7 @@
 ## 运行流程
 
 ```text
-抖音直播间弹幕 → 主程序中的 DYDM 监听 → 大模型回答 → 配音 → 电脑播放
+抖音直播间弹幕 → 主程序内置的抖音直连监听 → 大模型回答 → 配音 → 电脑播放
                                                               ↓
                        OBS 浏览器来源：海底场景 + Live2D + 字幕 + 口型 → 虚拟摄像头 → 抖音直播伴侣
 ```
@@ -42,28 +42,34 @@ python -m venv .venv
 装好后还需要准备三样东西，下载地址和放置位置都写在[使用说明](docs/大肥鱼定制版使用说明.md)里：
 
 1. **大肥鱼 Live2D 模型**：放到 `Live2D/live2d-model/大肥鱼/`。
-2. **DYDM**：按下方命令安装并在后台填写直播间号或 `https://live.douyin.com/房间号`。
+2. **Node.js 18+**：内置抖音直连监听使用本地签名脚本，不连接 Browser Relay 或外部 DYDM。
 3. **两个 Key**：智谱大模型的 Key，以及 Fish Audio 的 Key。
 
 然后双击 `启动WebUI管理后台.bat`，在浏览器打开 http://127.0.0.1:8081 填好 Key，点右下角「操作 → 一键运行」。
 
-### DYDM 弹幕监听
+### 抖音内置弹幕监听
 
-在后台「直播接入 → 平台」选择「抖音（DYDM）」。主播进程启动时读取 `room_display_id`，房间暂不可用时每 10 秒重试，连接状态写在主播日志里。旧选项「抖音」接收本机 8888 端口上的外置监听器事件，「抖音2」直接连接抖音网页直播 WebSocket。
+在后台「直播接入 → 平台」选择「抖音（内置）」，填写直播间号或
+`https://live.douyin.com/房间号`。主播进程启动时读取 `room_display_id`，
+房间暂不可用时自动重试，连接状态写在主播日志里。
 
 ```powershell
-git clone https://github.com/YYY887/DYDM.git .venv/DYDM
-git -C .venv/DYDM checkout --detach 16c04ef87631cac64812b6789628c1b5e5e28577
 .venv/Scripts/python.exe -X utf8 tools/dydm_worker.py --check
 ```
 
-DYDM 使用项目环境的 `requests` 和 `brotli`，二者已在 `core+platform.lock.txt` 中。
+内置监听器会访问抖音直播首页取得临时 `ttwid`，解析公开 `web_rid` 对应的内部
+`room_id`，再由本地签名脚本生成 WebSocket 请求签名。它不使用账号 Cookie，
+不需要安装 `.venv/DYDM`、外置监听程序、Browser Relay 或扫码登录。
 
-可在后台「抖音（DYDM）」点「扫码登录」，在新打开的 Chrome 窗口登录抖音。扫码会话保存在当前 Windows 用户的本地应用数据目录。重新开始监听即可使用，主播进程重连时也会读取。页面上的「已载入扫码会话」表示本机已加载会话，房间连接状态另行显示。
+目前支持普通弹幕、表情弹幕、礼物、进场、点赞、关注/分享、粉丝团、在线人数、
+累计观看、排行榜、直播间公告、直播状态、购物事件和粉丝灯牌等事件。未识别的
+新消息不会中断连接，只记录其方法名，便于后续补充 Protobuf。
 
 ## 仓库里不含的东西
 
-API Key、大肥鱼模型、弹幕监听程序、歌曲文件都不在仓库里，需要你自己准备。`config.json` 里所有 Key 都是空的，填你自己的就行。
+API Key、大肥鱼模型和歌曲文件不在仓库里，需要你自己准备。抖音弹幕监听器已经
+内置在 `tools/dydm_worker.py`，只需安装 Node.js。`config.json` 里所有 Key
+都是空的，填你自己的就行。
 
 ## 社区
 
@@ -74,5 +80,5 @@ API Key、大肥鱼模型、弹幕监听程序、歌曲文件都不在仓库里�
 - 本项目基于 [Ikaros-521/AI-Vtuber（Luna AI）](https://github.com/Ikaros-521/AI-Vtuber) 二次开发。上游的完整功能、各平台和模型的对接说明请到原仓库查看。上游作者声明：个人使用免费，商用需联系作者授权。
 - 代码沿用 GPL-3.0 许可，详见 [LICENSE](LICENSE)。
 - 大肥鱼 Live2D 模型来自 [xkk6663/dsh-live2d-mao](https://github.com/xkk6663/dsh-live2d-mao)，模型作者 @Mao绒绒家园，**非商业使用，禁止盗用与出售**。
-- 抖音弹幕监听使用单独安装的 [YYY887/DYDM](https://github.com/YYY887/DYDM)。
+- 抖音 WebSocket 签名脚本来自 [DouyinLiveHub](https://github.com/lln556/DouyinLiveHub)。
 - 使用 AI 虚拟主播直播时，请遵守平台规则：明确标识 AI 生成内容，开播期间有真人值守，可以随时接管和互动。

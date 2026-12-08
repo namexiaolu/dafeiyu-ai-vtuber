@@ -21,7 +21,7 @@ PLATFORM_OPTIONS = {
     'bilibili2': '哔哩哔哩2', 
     'dy': '抖音', 
     'dy2': '抖音2', 
-    'dydm': '抖音（DYDM）',
+    'dydm': '抖音（内置）',
     'ks': '快手',
     'live_monitor_assistant': '直播弹幕监听助手',
     'wxlive': '微信视频号',

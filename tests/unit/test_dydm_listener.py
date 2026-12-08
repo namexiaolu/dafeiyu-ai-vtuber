@@ -4,8 +4,16 @@ from unittest.mock import Mock
 
 import pytest
 
+from protobuf.douyin import (
+    ChatMessage,
+    Common,
+    GiftMessage,
+    GiftStruct,
+    MemberMessage,
+    Message,
+    User,
+)
 from tools import dydm_worker
-from tools import dydm_login
 from utils.platforms import dy
 
 
@@ -78,36 +86,48 @@ def test_room_errors_report_status_without_response_body(message, expected):
     assert dydm_worker.room_error_status(RuntimeError(message)) == expected
 
 
-def test_saved_douyin_session_is_scoped_and_ignores_expired_cookies(tmp_path, monkeypatch):
-    from requests import Session
+def test_direct_worker_decodes_chat_member_and_gift_events():
+    chat = ChatMessage(
+        common=Common(msg_id=1),
+        user=User(id=10, nick_name="弹幕用户"),
+        content="你好",
+    )
+    member = MemberMessage(
+        common=Common(msg_id=2),
+        user=User(id=20, nick_name="进场用户"),
+        member_count=30,
+    )
+    gift = GiftMessage(
+        common=Common(msg_id=3),
+        user=User(id=30, nick_name="南市的狻猊"),
+        gift=GiftStruct(id=40, name="心疼"),
+        repeat_count=1,
+        repeat_end=1,
+    )
 
-    monkeypatch.setattr(dydm_login, "SESSION_PATH", tmp_path / "session.json")
-    cookie = {
-        "name": "sessionid", "value": "test", "domain": ".douyin.com",
-        "path": "/", "secure": True, "expires": -1,
-    }
-    with Session() as session:
-        assert not dydm_login.apply_saved_session(session)
-        dydm_login.save_session([
-            cookie, {**cookie, "name": "expired", "expires": 1},
-            {**cookie, "name": "other", "domain": "example.com"},
-        ])
-        assert dydm_login.apply_saved_session(session)
-        assert [(item.name, item.domain) for item in session.cookies] == [("sessionid", ".douyin.com")]
-
-
-def test_poll_retries_then_delivers_chat_and_detects_end(monkeypatch):
-    chat = {"kind": "chat", "user": "viewer", "content": "hello"}
-    live = Mock(fetch_interval=500)
-    live.fetch_once.side_effect = [OSError(), b"chat", b"offline"]
-    live.parse.side_effect = [[chat], [{"kind": "control", "status": 3}]]
-    sleep = Mock()
-    monkeypatch.setattr(dydm_worker.time, "sleep", sleep)
-    records = []
-    dydm_worker.poll_room(live, records.append)
-    assert records == [
-        {"kind": "status", "state": "retry", "error": "OSError"},
-        chat,
-        {"kind": "status", "state": "offline"},
+    records = [
+        dydm_worker.decode_event(
+            Message(method="WebcastChatMessage", payload=chat.SerializeToString())
+        ),
+        dydm_worker.decode_event(
+            Message(method="WebcastMemberMessage", payload=member.SerializeToString())
+        ),
+        dydm_worker.decode_event(
+            Message(method="WebcastGiftMessage", payload=gift.SerializeToString())
+        ),
     ]
-    assert [call.args[0] for call in sleep.call_args_list] == [2, 0.5]
+
+    assert records[0]["kind"] == "chat"
+    assert records[0]["content"] == "你好"
+    assert records[1]["kind"] == "member"
+    assert records[1]["content"] == "进场用户 进入了直播间"
+    assert records[2]["kind"] == "gift"
+    assert records[2]["gift_name"] == "心疼"
+    assert records[2]["gift_count"] == 1
+    assert records[2]["repeat_end"] == 1
+
+
+def test_generate_signature_requires_node(monkeypatch):
+    monkeypatch.setattr(dydm_worker.shutil, "which", lambda _name: None)
+    with pytest.raises(RuntimeError, match="Node.js"):
+        dydm_worker.generate_signature({"live_id": "1"})

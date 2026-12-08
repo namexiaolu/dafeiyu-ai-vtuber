@@ -21,7 +21,7 @@ def _gift_repeat_is_in_progress(data_json):
 
 
 def _dydm_event(record):
-    """Translate DYDM fields to the existing Douyin interaction handler."""
+    """Translate built-in Douyin events to the existing interaction handler."""
     kind = record["kind"]
     name = record.get("user")
     data = {"User": {"Nickname": name}}
@@ -261,11 +261,10 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
     command = [sys.executable, "-X", "utf8", str(worker)]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     if subprocess.run([*command, "--check"], creationflags=flags).returncode:
-        logger.error("DYDM 不可用，请检查 .venv/DYDM 和平台依赖")
+        logger.error("抖音内置弹幕监听不可用，请检查 Node.js、签名脚本和平台依赖")
         return
-    logger.info(f"DYDM 正在监听抖音房间 {target}")
+    logger.info(f"抖音内置直连正在监听房间 {target}")
     previous_status = None
-    previous_auth = None
     labels = {
         "connected": "已连接直播间，正在接收事件",
         "offline": "直播间未开播或已结束，等待重连",
@@ -283,26 +282,20 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                 for line in child.stdout:
                     try:
                         record = json.loads(line)
-                        if record["kind"] == "auth":
-                            saved_session = bool(record.get("saved_session"))
-                            if saved_session != previous_auth:
-                                mode = "已载入扫码会话" if saved_session else "匿名"
-                                logger.info(f"DYDM 房间 {target}：{mode}")
-                                previous_auth = saved_session
-                        elif record["kind"] == "status":
+                        if record["kind"] == "status":
                             state = record["state"]
                             code = record.get("http_status")
                             status = (state, code)
                             if status != previous_status:
                                 detail = f"（HTTP {code}）" if isinstance(code, int) else ""
-                                logger.info(f"DYDM 房间 {target}：{labels[state]}{detail}")
+                                logger.info(f"抖音房间 {target}：{labels.get(state, state)}{detail}")
                                 previous_status = status
                         else:
                             on_message(_dydm_event(record))
                     except (KeyError, TypeError, ValueError, AttributeError) as error:
-                        logger.warning(f"跳过无法处理的 DYDM 事件（{type(error).__name__}）")
+                        logger.warning(f"跳过无法处理的抖音事件（{type(error).__name__}）")
             finally:
                 child.stdin.close()
-        logger.warning("DYDM 进程已退出，5 秒后重新启动")
+        logger.warning("抖音内置监听进程已退出，5 秒后重新启动")
         previous_status = None
         time.sleep(5)
