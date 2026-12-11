@@ -634,7 +634,14 @@ def main():
         threading.Thread(target=exit_when_parent_stops, daemon=True).start()
     else:
         threading.Timer(max(0.1, duration), stop.set).start()
-    run(sys.argv[1], lambda record: print(json.dumps(record, ensure_ascii=False), flush=True), stop)
+
+    def emit(record):
+        try:
+            print(json.dumps(record, ensure_ascii=False), flush=True)
+        except OSError:
+            stop.set()
+
+    run(sys.argv[1], emit, stop)
     return 0
 
 

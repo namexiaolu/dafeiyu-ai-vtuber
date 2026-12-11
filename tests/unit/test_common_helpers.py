@@ -117,6 +117,19 @@ def test_replace_special_characters(c):
     assert c.replace_special_characters("a/b\\c:d", "/\\:") == "abcd"
 
 
+def test_is_llm_safe_username_accepts_common_scripts(c):
+    assert c.is_llm_safe_username("小阿梨") is True
+    assert c.is_llm_safe_username("Alice_123") is True
+    assert c.is_llm_safe_username("小阿梨๑ᵒᵒ๑") is True
+    assert c.is_llm_safe_username("🐟主播") is True
+    assert c.is_llm_safe_username("") is True
+
+
+def test_is_llm_safe_username_rejects_rare_batak_letter(c):
+    # qwen2.5:3b 会把 U+1BC5 编成 markdown: 之类的无关文本
+    assert c.is_llm_safe_username("小阿梨๑ᵒᯅᵒ๑") is False
+
+
 def test_parse_cookie_data(c):
     raw = "SESSDATA=abc123; bili_jct=def; DedeUserID=42"
 

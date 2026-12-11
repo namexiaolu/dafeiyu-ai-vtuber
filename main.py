@@ -245,6 +245,10 @@ def start_server():
                         my_handle.gift_handle(data_json)
                     elif data_json["type"] == "entrance":
                         my_handle.entrance_handle(data_json)
+                    elif data_json["type"] == "follow":
+                        my_handle.follow_handle(data_json)
+                    elif data_json["type"] == "like":
+                        my_handle.process_data(data_json, "like")
 
                     return CommonResult(code=200, message="成功")
                 except Exception as e:

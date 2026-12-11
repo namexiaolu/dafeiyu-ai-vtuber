@@ -70,6 +70,9 @@ def build_interact_filter_tab(config, card_css, switch_internal_css):
                 input_filter_idle_time_task_forget_reserve_num = ui.input(label='闲时任务保留条数', placeholder='保留最新收到的数据的数量', value=config.get("filter", "idle_time_task_forget_reserve_num")).style("width:200px;").tooltip('保留最新收到的数据的数量')
                 input_filter_image_recognition_schedule_forget_duration = ui.input(label='图像识别清理间隔（秒）', placeholder='每隔多少秒丢一次这段时间内收到的旧消息；留在内存里的条数看旁边的「保留条数」', value=config.get("filter", "image_recognition_schedule_forget_duration")).style("width:200px;").tooltip('每隔多少秒丢一次这段时间内收到的旧消息；留在内存里的条数看旁边的「保留条数」')
                 input_filter_image_recognition_schedule_forget_reserve_num = ui.input(label='图像识别保留条数', placeholder='保留最新收到的数据的数量', value=config.get("filter", "image_recognition_schedule_forget_reserve_num")).style("width:200px;").tooltip('保留最新收到的数据的数量')
+            with ui.grid(columns=4):
+                input_filter_like_forget_duration = ui.input(label='点赞清理间隔（秒）', placeholder='每隔多少秒丢一次这段时间内收到的旧消息；留在内存里的条数看旁边的「保留条数」', value=config.get("filter", "like_forget_duration")).style("width:200px;").tooltip('每隔多少秒丢一次这段时间内收到的旧消息；留在内存里的条数看旁边的「保留条数」')
+                input_filter_like_forget_reserve_num = ui.input(label='点赞保留条数', placeholder='保留最新收到的数据的数量', value=config.get("filter", "like_forget_reserve_num")).style("width:200px;").tooltip('保留最新收到的数据的数量')
         with ui.expansion('限定时间段内数据重复丢弃', icon="settings", value=True).classes('w-full'):
             with ui.row():
                 switch_filter_limited_time_deduplication_enable = ui.switch('启用', value=config.get("filter", "limited_time_deduplication", "enable")).style(switch_internal_css)
@@ -154,6 +157,8 @@ def build_interact_filter_tab(config, card_css, switch_internal_css):
             "entrance_forget_reserve_num": (input_filter_entrance_forget_reserve_num, 'int'),
             "follow_forget_duration": (input_filter_follow_forget_duration, 'float'),
             "follow_forget_reserve_num": (input_filter_follow_forget_reserve_num, 'int'),
+            "like_forget_duration": (input_filter_like_forget_duration, 'float'),
+            "like_forget_reserve_num": (input_filter_like_forget_reserve_num, 'int'),
             "talk_forget_duration": (input_filter_talk_forget_duration, 'float'),
             "talk_forget_reserve_num": (input_filter_talk_forget_reserve_num, 'int'),
             "schedule_forget_duration": (input_filter_schedule_forget_duration, 'float'),

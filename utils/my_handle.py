@@ -8,7 +8,7 @@ import asyncio
 import copy
 import re
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
@@ -118,6 +118,10 @@ class My_handle(metaclass=SingletonMeta):
                 "data": [],
                 "time": 0
             },
+            "like": {
+                "data": [],
+                "time": 0
+            },
         }
     }
 
@@ -125,6 +129,9 @@ class My_handle(metaclass=SingletonMeta):
     thanks_entrance_copy = []
     thanks_gift_copy = []
     thanks_follow_copy = []
+    thanks_like_copy = []
+    # 同一观众连续点赞只播报一次，避免点赞刷屏
+    like_cooldowns = {}
 
     # 入场欢迎语（LLM 实时生成）：最近说过的几句（给模型避重）、近一分钟的调用时间（限流）、生成用的线程池
     entrance_recent = deque(maxlen=6)
@@ -133,6 +140,11 @@ class My_handle(metaclass=SingletonMeta):
     entrance_llm_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="entrance-llm")
     singing_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="diffsinger")
     singing_slot = threading.Lock()
+
+    # 主程序与 WebUI 可能同时监听同一场直播，按“平台 + 消息 ID”只处理一次。
+    event_lock = threading.Lock()
+    recent_event_ids = OrderedDict()
+    recent_event_limit = 2048
 
     def __init__(self, config_path):
         logger.info("初始化My_handle...")
@@ -370,6 +382,40 @@ class My_handle(metaclass=SingletonMeta):
             if My_handle.config.get("thanks", "follow", "periodic_trigger", "enable"):
                 type = "thanks"
                 type2 = "follow"
+
+                # 计时+1
+                My_handle.task_data[type][type2]["time"] += 1
+
+                periodic_time_min = int(My_handle.config.get(type, type2, "periodic_trigger", "periodic_time_min"))
+                periodic_time_max = int(My_handle.config.get(type, type2, "periodic_trigger", "periodic_time_max"))
+                # 生成触发周期值
+                periodic_time = random.randint(periodic_time_min, periodic_time_max)
+                logger.debug(f"type={type}, periodic_time={periodic_time}, My_handle.task_data={My_handle.task_data}")
+
+                # 计时时间是否超过限定的触发周期
+                if My_handle.task_data[type][type2]["time"] >= periodic_time:
+                    # 计时清零
+                    My_handle.task_data[type][type2]["time"] = 0
+
+                    trigger_num_min = int(My_handle.config.get(type, type2, "periodic_trigger", "trigger_num_min"))
+                    trigger_num_max = int(My_handle.config.get(type, type2, "periodic_trigger", "trigger_num_max"))
+                    # 生成触发个数
+                    trigger_num = random.randint(trigger_num_min, trigger_num_max)
+                    # 获取数据
+                    data_list = get_last_n_items(My_handle.task_data[type][type2]["data"], trigger_num)
+                    logger.debug(f"type={type}, trigger_num={trigger_num}")
+
+                    if data_list != []:
+                        # 遍历数据 进行webui数据回传 和 音频合成播放
+                        for data in data_list:
+                            self.audio_synthesis_handle(data)
+
+                    # 数据清空
+                    My_handle.task_data[type][type2]["data"] = []
+
+            if My_handle.config.get("thanks", "like", "periodic_trigger", "enable"):
+                type = "thanks"
+                type2 = "like"
 
                 # 计时+1
                 My_handle.task_data[type][type2]["time"] += 1
@@ -1621,6 +1667,7 @@ class My_handle(metaclass=SingletonMeta):
                 }
                 # 过滤<></>标签内容 主要针对deepseek返回
                 resp_content = My_handle.common.llm_resp_content_filter_tags(resp_content, filter_state)
+                resp_content = self.restore_llm_username(resp_content, data["username"])
 
             # 判断 回复模板 是否启用
             if My_handle.config.get("reply_template", "enable"):
@@ -1817,6 +1864,9 @@ class My_handle(metaclass=SingletonMeta):
 
                         # 替换 \n换行符 \n字符串为空
                         tmp_content = re.sub(r'\\n|\n', '', tmp_content)
+
+                        # 模型输出的昵称占位符换回真实昵称
+                        tmp_content = self.restore_llm_username(tmp_content, data["username"])
                         
                         # LLM回复的内容进行违禁判断
                         tmp_content = self.prohibitions_handle(tmp_content)
@@ -2011,7 +2061,9 @@ class My_handle(metaclass=SingletonMeta):
                 # 去除resp_content字符串最开始无用的空格和换行
                 resp_content = resp_content.lstrip()
 
-                self.webui_show_chat_log_callback(chat_type, data, resp_content)
+                self.webui_show_chat_log_callback(
+                    chat_type, data, self.restore_llm_username(resp_content, data["username"])
+                )
 
             # 添加返回到上下文记忆
             if type == "chat" and resp_content:
@@ -2040,7 +2092,7 @@ class My_handle(metaclass=SingletonMeta):
                 # 如果 func 既不是函数也不是字符串，处理其他情况
                 pass
 
-            return resp_content
+            return self.restore_llm_username(resp_content, data["username"])
         except Exception as e:
             logger.error(traceback.format_exc())
 
@@ -2991,6 +3043,28 @@ class My_handle(metaclass=SingletonMeta):
     """
 
     # 弹幕处理 直播间的弹幕消息会统一到此函数进行处理
+    LLM_USERNAME_PLACEHOLDER = "{{USER}}"
+
+    def llm_prompt_username(self, username):
+        """给 LLM 用的昵称：生僻字符改用占位符，避免小模型改写。"""
+        if My_handle.common.is_llm_safe_username(username):
+            return username
+        logger.debug(f"昵称包含生僻字符，LLM 提示词改用占位符：{username}")
+        return self.LLM_USERNAME_PLACEHOLDER
+
+    def restore_llm_username(self, text, username):
+        """把模型输出里的昵称占位符换回真实昵称。"""
+        if not isinstance(text, str) or not text:
+            return text
+        if not isinstance(username, str) or not username:
+            return text
+        return re.sub(
+            r"\{\{\s*USER\s*\}\}|\{\s*USER\s*\}|｛｛\s*USER\s*｝｝|｛\s*USER\s*｝",
+            lambda _match: username,
+            text,
+            flags=re.IGNORECASE,
+        )
+
     def announce_model_status(self, content):
         live_history.record("notice", "大肥鱼", content, public=True)
         self.audio_synthesis_handle(build_message(My_handle.config, "comment", "大肥鱼", content, whole_reply=True))
@@ -3030,7 +3104,7 @@ class My_handle(metaclass=SingletonMeta):
 
 
             # 返回给webui的聊天记录
-            if My_handle.config.get("talk", "show_chat_log"):
+            if My_handle.config.get("talk", "show_chat_log") and not data.get("webui_silent"):
                 if "ori_username" not in data:
                     data["ori_username"] = data["username"]
                 if "ori_content" not in data:
@@ -3187,9 +3261,10 @@ class My_handle(metaclass=SingletonMeta):
                 data_json["content"] = My_handle.config.get("before_prompt")
                 # 是否启用弹幕模板
                 if self.config.get("comment_template", "enable"):
+                    username_for_llm = self.llm_prompt_username(username)
                     # 假设有多个未知变量，用户可以在此处定义动态变量
                     variables = {
-                        'username': username,
+                        'username': username_for_llm,
                         'comment': content,
                         'cur_time': My_handle.common.get_bj_time(5),
                     }
@@ -3198,6 +3273,8 @@ class My_handle(metaclass=SingletonMeta):
                     # 使用字典进行字符串替换
                     if any(var in comment_template_copywriting for var in variables):
                         content = comment_template_copywriting.format(**{var: value for var, value in variables.items() if var in comment_template_copywriting})
+                    if username_for_llm == self.LLM_USERNAME_PLACEHOLDER:
+                        content += f"\n称呼观众时原样输出 {self.LLM_USERNAME_PLACEHOLDER}，不要改写或翻译。"
 
                 data_json["content"] += content + My_handle.config.get("after_prompt")
 
@@ -3617,6 +3694,71 @@ class My_handle(metaclass=SingletonMeta):
             # 是否启用了周期性触发功能，启用此功能后，数据会被缓存，之后周期到了才会触发
             if My_handle.config.get("thanks", "follow", "periodic_trigger", "enable"):
                 My_handle.task_data["thanks"]["follow"]["data"].append(message)
+            else:
+                self.audio_synthesis_handle(message)
+
+            return message
+        except Exception as e:
+            logger.error(traceback.format_exc())
+            return None
+
+    # 点赞处理
+    def like_handle(self, data):
+        try:
+            # 合并字符串末尾连续的*  主要针对获取不到用户名的情况
+            data['username'] = My_handle.common.merge_consecutive_asterisks(data['username'])
+            # 删除用户名中的特殊字符
+            data['username'] = My_handle.common.replace_special_characters(data['username'], "！!@#￥$%^&*_-+/——=()（）【】}|{:;<>~`\\")
+
+            data['username'] = data['username'][:self.config.get("thanks", "username_max_len")]
+
+            # 违禁处理
+            data['username'] = self.prohibitions_handle(data['username'])
+            if data['username'] is None:
+                return None
+
+            # 将用户名字符串中的数字转换成中文
+            if My_handle.config.get("filter", "username_convert_digits_to_chinese"):
+                data["username"] = My_handle.common.convert_digits_to_chinese(data["username"])
+
+            if not My_handle.config.get("thanks", "like_enable"):
+                return None
+
+            # 同一观众短时间内连续点赞只答谢一次，避免点赞刷屏
+            cooldown_seconds = float(My_handle.config.get("thanks", "like", "cooldown_seconds") or 0)
+            now = time.monotonic()
+            last_time = My_handle.like_cooldowns.get(data["username"])
+            if cooldown_seconds > 0 and last_time is not None and now - last_time < cooldown_seconds:
+                logger.debug(f"[点赞答谢冷却] {data['username']} 距上次答谢不足 {cooldown_seconds} 秒")
+                return None
+            My_handle.like_cooldowns[data["username"]] = now
+
+            # 顺手清理过期记录，防止长时间直播后字典无限增长
+            if len(My_handle.like_cooldowns) > 512:
+                expire_before = now - max(cooldown_seconds, 60)
+                for name, timestamp in list(My_handle.like_cooldowns.items()):
+                    if timestamp < expire_before:
+                        My_handle.like_cooldowns.pop(name, None)
+
+            if My_handle.config.get("thanks", "like_random"):
+                resp_content = random.choice(My_handle.config.get("thanks", "like_copy")).format(username=data["username"])
+            else:
+                # 类变量list中是否有数据，没有就拷贝下数据再顺序取出首个数据
+                if len(My_handle.thanks_like_copy) == 0:
+                    if len(My_handle.config.get("thanks", "like_copy")) == 0:
+                        logger.warning("你把点赞的文案删了，还触发个der点赞感谢？不用别启用不就得了，删了搞啥")
+                        return None
+                    My_handle.thanks_like_copy = copy.copy(My_handle.config.get("thanks", "like_copy"))
+                resp_content = My_handle.thanks_like_copy.pop(0).format(username=data["username"])
+
+            # 括号语法替换
+            resp_content = My_handle.common.brackets_text_randomize(resp_content)
+
+            message = build_message(My_handle.config, "like", data["username"], resp_content)
+
+            # 是否启用了周期性触发功能，启用此功能后，数据会被缓存，之后周期到了才会触发
+            if My_handle.config.get("thanks", "like", "periodic_trigger", "enable"):
+                My_handle.task_data["thanks"]["like"]["data"].append(message)
             else:
                 self.audio_synthesis_handle(message)
 
@@ -4065,9 +4207,10 @@ class My_handle(metaclass=SingletonMeta):
                 data_json["content"] = My_handle.config.get("before_prompt")
                 # 是否启用弹幕模板
                 if self.config.get("comment_template", "enable"):
+                    username_for_llm = self.llm_prompt_username(username)
                     # 假设有多个未知变量，用户可以在此处定义动态变量
                     variables = {
-                        'username': username,
+                        'username': username_for_llm,
                         'comment': content,
                         'cur_time': My_handle.common.get_bj_time(5),
                     }
@@ -4076,6 +4219,8 @@ class My_handle(metaclass=SingletonMeta):
                     # 使用字典进行字符串替换
                     if any(var in comment_template_copywriting for var in variables):
                         content = comment_template_copywriting.format(**{var: value for var, value in variables.items() if var in comment_template_copywriting})
+                    if username_for_llm == self.LLM_USERNAME_PLACEHOLDER:
+                        content += f"\n称呼观众时原样输出 {self.LLM_USERNAME_PLACEHOLDER}，不要改写或翻译。"
 
                 data_json["content"] += content + My_handle.config.get("after_prompt")
 
@@ -4177,7 +4322,24 @@ class My_handle(metaclass=SingletonMeta):
         self.timers[timer_flag] = timer
         timer.start()
 
+    @classmethod
+    def _is_duplicate_event(cls, data, kind):
+        message_id = str(data.get("msg_id") or "").strip()
+        if not message_id:
+            return False
+        key = (data.get("platform") or "", kind, message_id)
+        with cls.event_lock:
+            if key in cls.recent_event_ids:
+                return True
+            cls.recent_event_ids[key] = None
+            while len(cls.recent_event_ids) > cls.recent_event_limit:
+                cls.recent_event_ids.popitem(last=False)
+        return False
+
     def process_data(self, data, timer_flag):
+        if self._is_duplicate_event(data, timer_flag):
+            logger.info(f"跳过重复直播事件：{data.get('platform')} / {data.get('msg_id')}")
+            return
         if timer_flag == "comment" and data.get("platform") not in (None, "talk"):
             message_id = live_history.record(
                 "comment", data.get("username") or "观众", data.get("content"), viewer_id=data.get("viewer_id"),
@@ -4199,6 +4361,7 @@ class My_handle(metaclass=SingletonMeta):
             "gift": self.gift_handle,
             "entrance": self.entrance_handle,
             "follow": self.follow_handle,
+            "like": self.like_handle,
             "talk": self.talk_handle,
             "schedule": self.schedule_handle,
             "idle_time_task": self.idle_time_task_handle,
@@ -4239,6 +4402,7 @@ class My_handle(metaclass=SingletonMeta):
             "gift": My_handle.config.get("filter", "gift_forget_duration"),
             "entrance": My_handle.config.get("filter", "entrance_forget_duration"),
             "follow": My_handle.config.get("filter", "follow_forget_duration"),
+            "like": My_handle.config.get("filter", "like_forget_duration"),
             "talk": My_handle.config.get("filter", "talk_forget_duration"),
             "schedule": My_handle.config.get("filter", "schedule_forget_duration"),
             "idle_time_task": My_handle.config.get("filter", "idle_time_task_forget_duration"),

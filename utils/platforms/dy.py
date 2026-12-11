@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import traceback
 
@@ -13,6 +14,7 @@ from utils.config import Config
 # 配置文件路径
 config_path = "config.json"
 config = None
+ROOM_CONFIG = Path(__file__).resolve().parents[2] / "config.json"
 
 
 def _gift_repeat_is_in_progress(data_json):
@@ -24,7 +26,8 @@ def _dydm_event(record):
     """Translate built-in Douyin events to the existing interaction handler."""
     kind = record["kind"]
     name = record.get("user")
-    data = {"User": {"Nickname": name}}
+    message_id = record.get("msg_id")
+    data = {"User": {"Nickname": name}, "MsgId": message_id}
     if kind == "stats" and isinstance(record.get("viewer"), int):
         online = record["viewer"]
         return 6, {"OnlineUserCount": online, "Content": f"当前直播间人数 {online}"}
@@ -32,7 +35,11 @@ def _dydm_event(record):
         uid = str(record.get("uid") or "").strip()
         uid = uid if uid.isascii() and uid.isdigit() and uid not in {"0", "111111"} else ""
         if name or uid:
-            return 1, {"User": {"Nickname": name or uid, "ViewerId": uid}, "Content": record["content"]}
+            return 1, {
+                "User": {"Nickname": name or uid, "ViewerId": uid},
+                "Content": record["content"],
+                "MsgId": message_id,
+            }
     if not name:
         return None
     if kind == "like":
@@ -59,6 +66,28 @@ def _room_target(value):
     return match[1]
 
 
+def _configured_room():
+    """Read the latest room ID from disk so WebUI changes take effect live."""
+    try:
+        with open(ROOM_CONFIG, "r", encoding="utf-8") as config_file:
+            return _room_target(json.load(config_file).get("room_display_id"))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _watch_room_change(target, child, stop_watch, switching):
+    """Close the worker's stdin when config.json points at another room."""
+    while not stop_watch.wait(2):
+        latest_room = _configured_room()
+        if latest_room and latest_room != target:
+            switching.set()
+            try:
+                child.stdin.close()
+            except OSError:
+                pass
+            return
+
+
 def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
     global config
     config = new_config
@@ -69,6 +98,13 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
         if event is not None:
             type, data_json = event
 
+            def make_data(**fields):
+                data = {"platform": platform, **fields}
+                message_id = data_json.get("MsgId")
+                if message_id:
+                    data["msg_id"] = message_id
+                return data
+
             if type == 1:
                 # 闲时计数清零
                 my_global.idle_time_auto_clear(config, "comment")
@@ -78,11 +114,7 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
 
                 logger.info(f"[📧直播间弹幕消息] [{username}]：{content}")
 
-                data = {
-                    "platform": platform,
-                    "username": username,
-                    "content": content,
-                }
+                data = make_data(username=username, content=content)
 
                 if viewer_id := data_json["User"].get("ViewerId"):
                     data["viewer_id"] = viewer_id
@@ -91,10 +123,16 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                 pass
 
             elif type == 2:
+                my_global.idle_time_auto_clear(config, "like")
+
                 username = data_json["User"]["Nickname"]
                 count = data_json["Count"]
 
                 logger.info(f"[👍直播间点赞消息] {username} 点了{count}赞")
+
+                if username:
+                    data = make_data(username=username, content="点赞", count=count)
+                    my_handle.process_data(data, "like")
 
             elif type == 3:
                 my_global.idle_time_auto_clear(config, "entrance")
@@ -103,11 +141,7 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
 
                 logger.info(f"[🚹🚺直播间成员加入消息] 欢迎 {username} 进入直播间")
 
-                data = {
-                    "platform": platform,
-                    "username": username,
-                    "content": "进入直播间",
-                }
+                data = make_data(username=username, content="进入直播间")
 
                 # 添加用户名到最新的用户名列表
                 my_global.add_username_to_last_username_list(username)
@@ -123,7 +157,7 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                     f'[➕直播间关注消息] 感谢 {data_json["User"]["Nickname"]} 的关注'
                 )
 
-                data = {"platform": platform, "username": username}
+                data = make_data(username=username)
 
                 my_handle.process_data(data, "follow")
 
@@ -147,11 +181,11 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                     # 读取JSON文件
                     with open(data_path, "r", encoding="utf-8") as file:
                         # 解析JSON数据
-                        data_json = json.load(file)
+                        price_table = json.load(file)
 
-                    if gift_name in data_json:
+                    if gift_name in price_table:
                         # 单个礼物金额 需要自己维护礼物价值表
-                        discount_price = data_json[gift_name]
+                        discount_price = price_table[gift_name]
                     else:
                         logger.warning(
                             f"数据文件：{data_path} 中，没有 {gift_name} 对应的价值，请手动补充数据"
@@ -168,14 +202,13 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                     f"[🎁直播间礼物消息] 用户：{username} 赠送 {num} 个 {gift_name}，单价 {discount_price}抖币，总计 {combo_total_coin}抖币"
                 )
 
-                data = {
-                    "platform": platform,
-                    "gift_name": gift_name,
-                    "username": username,
-                    "num": num,
-                    "unit_price": discount_price / 10,
-                    "total_price": combo_total_coin / 10,
-                }
+                data = make_data(
+                    gift_name=gift_name,
+                    username=username,
+                    num=num,
+                    unit_price=discount_price / 10,
+                    total_price=combo_total_coin / 10,
+                )
 
                 my_handle.process_data(data, "gift")
 
@@ -274,10 +307,24 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
         "retry": "请求失败，等待重试",
     }
     while True:
+        latest = _configured_room()
+        if latest and latest != target:
+            logger.info(f"检测到直播间号变更：{target} → {latest}，重新连接抖音弹幕")
+            target = latest
+            previous_status = None
+        switching = threading.Event()
+        stop_watch = threading.Event()
+
         with subprocess.Popen(
             [*command, target], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, encoding="utf-8", creationflags=flags,
         ) as child:
+            watcher = threading.Thread(
+                target=_watch_room_change,
+                args=(target, child, stop_watch, switching),
+                daemon=True,
+            )
+            watcher.start()
             try:
                 for line in child.stdout:
                     try:
@@ -295,7 +342,13 @@ def start_listen(new_config, common, my_handle, platform: str, schedule_thread):
                     except (KeyError, TypeError, ValueError, AttributeError) as error:
                         logger.warning(f"跳过无法处理的抖音事件（{type(error).__name__}）")
             finally:
-                child.stdin.close()
+                stop_watch.set()
+                try:
+                    child.stdin.close()
+                except OSError:
+                    pass
+        if switching.is_set():
+            continue
         logger.warning("抖音内置监听进程已退出，5 秒后重新启动")
         previous_status = None
         time.sleep(5)

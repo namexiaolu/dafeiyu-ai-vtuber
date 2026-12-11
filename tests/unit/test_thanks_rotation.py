@@ -20,6 +20,10 @@ THANKS = {
     "entrance_enable": True,
     "entrance_random": False,
     "entrance_copy": ["欢迎 {username}", "你来啦"],
+    "like_enable": True,
+    "like_random": False,
+    "like_copy": ["谢谢 {username} 的赞", "点赞收到啦", "感谢支持"],
+    "like": {"cooldown_seconds": 0},
 }
 
 
@@ -32,6 +36,8 @@ def thanks_handle(configure):
     handle.audio_synthesis_handle = lambda message: None
     My_handle.thanks_gift_copy = []
     My_handle.thanks_entrance_copy = []
+    My_handle.thanks_like_copy = []
+    My_handle.like_cooldowns.clear()
     return handle
 
 
@@ -77,3 +83,24 @@ def test_entrance_thanks_rotates_and_refills(thanks_handle):
 
     assert first == "欢迎 小明"
     assert thanks_handle.entrance_handle({"username": "小刚"})["content"] == "欢迎 小刚"
+
+
+def test_like_thanks_rotates_and_refills(thanks_handle):
+    contents = [thanks_handle.like_handle({"username": "小明"})["content"] for _ in range(3)]
+
+    assert contents == ["谢谢 小明 的赞", "点赞收到啦", "感谢支持"]
+    assert thanks_handle.like_handle({"username": "小明"})["content"] == "谢谢 小明 的赞"
+
+
+def test_like_thanks_is_disabled_by_switch(thanks_handle):
+    My_handle.config = FakeConfig({"thanks": dict(THANKS, like_enable=False)})
+
+    assert thanks_handle.like_handle({"username": "小明"}) is None
+
+
+def test_like_thanks_cools_down_same_viewer(thanks_handle):
+    My_handle.config = FakeConfig({"thanks": dict(THANKS, like={"cooldown_seconds": 60})})
+
+    assert thanks_handle.like_handle({"username": "小明"}) is not None
+    assert thanks_handle.like_handle({"username": "小明"}) is None
+    assert thanks_handle.like_handle({"username": "小红"}) is not None

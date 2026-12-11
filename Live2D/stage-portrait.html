@@ -14,19 +14,19 @@ body{display:grid;place-items:center}
 #landlord{width:900px!important;height:1040px!important;margin:0;background:transparent}
 #live2d{width:900px!important;height:1040px!important;display:block}
 .message,#controller{display:none!important}
-.stage-intro{position:absolute;z-index:1;top:116px;left:72px;right:72px;font-family:"Microsoft YaHei","PingFang SC",sans-serif;pointer-events:none}
+.stage-intro{position:absolute;z-index:1;top:150px;left:112px;right:112px;font-family:"Microsoft YaHei","PingFang SC",sans-serif;pointer-events:none}
 .stage-intro p{margin:0}
-.stage-intro .stage-intro-topics{color:#224e6d;font-size:29px;font-weight:700;line-height:1.35;text-shadow:0 1px 3px #fff}
+.stage-intro .stage-intro-topics{color:#f6fcff;font-size:30px;font-weight:700;line-height:1.35;-webkit-text-stroke:3px #17334f;paint-order:stroke fill;text-shadow:0 3px #17334f,0 5px #79d8d4,0 7px 8px #1d4f6d40}
 .stage-intro .stage-intro-invite{margin-top:9px;color:#f6fcff;font-size:54px;font-weight:700;line-height:1.25;-webkit-text-stroke:5px #17334f;paint-order:stroke fill;text-shadow:0 5px #17334f,0 8px #79d8d4,0 11px 12px #1d4f6d40}
 .stage-intro-invite strong{color:#a5fae2;font-size:1.09em}
-#stage-song-queue{position:absolute;z-index:6;top:254px;right:72px;width:450px;padding:14px 20px;border:1px solid #aae1f55c;border-radius:12px;background:#081b35dc;color:#f3fbff;font:500 25px/1.35 "Microsoft YaHei",sans-serif;pointer-events:none}
+#stage-song-queue{position:absolute;z-index:6;top:300px;right:120px;width:380px;padding:12px 16px;border:1px solid #aae1f55c;border-radius:12px;background:#081b35dc;color:#f3fbff;font:500 22px/1.35 "Microsoft YaHei",sans-serif;pointer-events:none}
 #stage-song-queue[hidden]{display:none}
 #stage-song-queue p,#stage-song-queue li{display:flex;gap:12px;margin:4px 0}
 #stage-song-queue ol{margin:0;padding:0;list-style:none}
 #stage-song-queue strong{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#stage-song-queue .song-status{flex:0 0 106px;color:#aadef0}
+#stage-song-queue .song-status{flex:0 0 92px;color:#aadef0}
 #stage-song-queue p .song-status{color:#aaf3ce}
-#stage-song-queue .song-viewer{max-width:165px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#d0e5ef}
+#stage-song-queue .song-viewer{max-width:110px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#d0e5ef}
 </style></head><body>
 <main id="stage" data-layout="clean-portrait" aria-label="海底大厅直播场景">
 <header class="stage-intro">
@@ -46,5 +46,5 @@ addEventListener('resize',fitStage);fitStage();
 </script><script src="./js/stage-captions.js?v=caption2"></script>
 <script src="./js/stage-overlay.js?v=overlay3"></script>
 <script src="./js/stage-song-queue.js?v=2"></script>
-<script src="./js/stage-dialogue.js?v=3"></script>
+<script src="./js/stage-dialogue.js?v=6"></script>
 </body></html>

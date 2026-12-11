@@ -25,6 +25,7 @@ from webui_app.labels import add_show_card_tooltips, name_bare_enable_switches, 
 from webui_app.theme import LINK, internal_button_color
 from webui_app.login import build_login, start_expiration_timer
 from webui_app.overview import OVERVIEW, build_nav_chips, build_overview_tab, page_order
+from webui_app.room_sync import config_lock
 from webui_app.pages.assistant_anchor import build_assistant_anchor_tab
 from webui_app.pages.chat import build_chat_tab
 from webui_app.pages.dydm import build_dydm_tab
@@ -457,8 +458,9 @@ def goto_func_page():
             return False
 
         try:
-            with open(config_path, 'r', encoding="utf-8") as config_file:
-                config_data = json.load(config_file)
+            with config_lock:
+                with open(config_path, 'r', encoding="utf-8") as config_file:
+                    config_data = json.load(config_file)
         except Exception as e:
             logger.error(f"无法读取配置文件！\n{e}")
             ui.notify(position="top", type="negative",
@@ -476,9 +478,10 @@ def goto_func_page():
 
         # 写入配置到配置文件
         try:
-            with open(config_path, 'w', encoding="utf-8") as config_file:
-                json.dump(config_data, config_file, indent=2, ensure_ascii=False)
-                config_file.flush()  # 刷新缓冲区，确保写入立即生效
+            with config_lock:
+                with open(config_path, 'w', encoding="utf-8") as config_file:
+                    json.dump(config_data, config_file, indent=2, ensure_ascii=False)
+                    config_file.flush()  # 刷新缓冲区，确保写入立即生效
 
             logger.info("配置数据已成功写入文件！")
             ui.notify(position="top", type="positive", message="配置数据已成功写入文件！")
@@ -580,11 +583,12 @@ def goto_func_page():
                 config, common, state, chat_log, card_css, switch_internal_css, button_internal_color, button_internal_css))
 
         with ui.tab_panel(dydm_page).style(tab_panel_css):
-            build_dydm_tab(config, chat_log)
+            build_dydm_tab(config, chat_log, state)
 
         with ui.tab_panel(live_connect_page).style(tab_panel_css) as live_connect_panel:
             page_config_mappings.append(build_common_config_tab(
-                config, common, card_css, switch_internal_css, button_internal_color, button_internal_css))
+                config, common, card_css, switch_internal_css, button_internal_color, button_internal_css,
+                dirty_guard))
 
         with ui.tab_panel(brain_page).style(tab_panel_css) as brain_panel:
             page_config_mappings.append(build_llm_tab(
@@ -669,7 +673,9 @@ def goto_func_page():
             farewell_button.enable()
 
     def ask_farewell():
-        confirm.ask('确认下播？', lambda: background_tasks.create(end_broadcast()),
+        slot = ui.context.slot
+        confirm.ask('确认下播？',
+                    lambda: background_tasks.create(end_broadcast(), context=slot, name='farewell'),
                     '大肥鱼会先和观众道别，播完后结束直播。')
 
     ops_open = False
@@ -800,6 +806,11 @@ else:
 
 
 
-ui.run(host=webui_ip, port=webui_port, title=webui_title, favicon="./ui/favicon-64.ico", language="zh-CN", dark=False, reload=False)
+ui.run(
+    host=webui_ip, port=webui_port, title=webui_title,
+    favicon="./ui/favicon-64.ico", language="zh-CN", dark=False, reload=False,
+    # 一键启动脚本会等 WebUI 就绪后自己打开浏览器，避免同时开两个页面。
+    show="--no-browser" not in sys.argv,
+)
 # ui.run(host=webui_ip, port=webui_port, title=webui_title, favicon="./ui/favicon-64.ico", language="zh-CN", dark=False, reload=False,
 #        ssl_certfile="F:\\FunASR_WS\\cert.pem", ssl_keyfile="F:\\FunASR_WS\\key.pem")

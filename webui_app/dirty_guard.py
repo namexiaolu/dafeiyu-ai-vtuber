@@ -136,6 +136,14 @@ class DirtyGuard:
         self._dirty.clear()
         self.sync()
 
+    def forget_change(self, element) -> None:
+        """程序化同步控件值时调用：这次变化不是用户改的，不该计入未保存。"""
+        self._dirty.discard(element.id)
+        self.sync()
+
+    def is_dirty(self, element) -> bool:
+        return element.id in self._dirty
+
     def sync(self) -> None:
         count = self.count()
         if self._sent != count and context.client.has_socket_connection:

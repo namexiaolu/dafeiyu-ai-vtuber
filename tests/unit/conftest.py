@@ -15,7 +15,8 @@ from utils.my_handle import My_handle  # noqa: E402
 # 这些是类属性（My_handle 用类当全局状态袋），测试期间会被改写，必须逐个还原
 PATCHED = ("config", "common", "audio", "my_translate", "live_data", "task_data",
            "abnormal_alarm_data", "is_handleing",
-           "thanks_gift_copy", "thanks_entrance_copy", "thanks_follow_copy")
+           "thanks_gift_copy", "thanks_entrance_copy", "thanks_follow_copy",
+           "thanks_like_copy", "like_cooldowns")
 
 
 def pytest_addoption(parser):
@@ -35,6 +36,8 @@ def handle():
     My_handle.common = Common()
     My_handle.live_data = {"comment": [], "gift": [], "entrance": []}
     My_handle.is_handleing = 0
+    My_handle.recent_event_ids.clear()
+    My_handle.like_cooldowns = {}
 
     # __init__ 会拉起 Audio/DB/定时器，单元测试不需要，直接绕过
     instance = My_handle.__new__(My_handle)

@@ -21,6 +21,7 @@ from webui_app.options import (
     platform_options,
 )
 from webui_app.pages import PageConfig
+from webui_app.room_sync import read_room
 
 _validator = None
 _writer = None
@@ -35,7 +36,10 @@ def write_local_qa_file():
     return _writer() if _writer is not None else True
 
 
-def build_common_config_tab(config, common, card_css, switch_internal_css, button_internal_color, button_internal_css):
+def build_common_config_tab(
+    config, common, card_css, switch_internal_css,
+    button_internal_color, button_internal_css, dirty_guard=None,
+):
     global _validator, _writer
 
     # -增加
@@ -282,6 +286,22 @@ def build_common_config_tab(config, common, card_css, switch_internal_css, butto
         ).style("width:200px;")
 
         input_room_display_id = ui.input(label='直播间号', placeholder='一般为直播间URL最后/后面的字母或数字', value=config.get("room_display_id")).style("width:200px;").tooltip('一般为直播间URL最后/后面的字母或数字')
+        last_room_from_file = read_room() or str(input_room_display_id.value or "")
+
+        def sync_room_from_config():
+            nonlocal last_room_from_file
+            current = read_room()
+            if not current or current == last_room_from_file:
+                return
+            last_room_from_file = current
+            config.config["room_display_id"] = current
+            if (input_room_display_id.value or "").strip() == current:
+                return
+            input_room_display_id.value = current
+            if dirty_guard is not None:
+                dirty_guard.forget_change(input_room_display_id)
+
+        ui.timer(1.0, sync_room_from_config)
 
         select_chat_type = ui.select(
             label='大语言模型', 
@@ -568,6 +588,19 @@ def build_common_config_tab(config, common, card_css, switch_internal_css, butto
                             value=config.get("thanks", "follow", "periodic_trigger", "trigger_num_max"), 
                             placeholder='周期到后，会触发n次此功能'
                         ).style("width:100px;").tooltip('周期到后，会触发n次此功能，次数从最大最小值之间随机生成') 
+
+                with ui.expansion('点赞设置', icon="settings", value=True).classes('w-full'):
+                    with ui.row():
+                        switch_thanks_like_enable = ui.switch('启用点赞答谢', value=config.get("thanks", "like_enable")).style(switch_internal_css)
+                        switch_thanks_like_random = ui.switch('随机选取', value=config.get("thanks", "like_random")).style(switch_internal_css)
+                        textarea_thanks_like_copy = ui.textarea(label='点赞文案', value=textarea_data_change(config.get("thanks", "like_copy")), placeholder='用户点赞时的相关文案，请勿动 {username}，此字符串用于替换用户名').style("width:500px;")
+                        input_thanks_like_cooldown_seconds = ui.input(label='同一观众冷却(秒)', value=config.get("thanks", "like", "cooldown_seconds"), placeholder='同一观众在这个时间内连续点赞只答谢一次').style("width:120px;").tooltip('同一观众在这个时间内连续点赞只答谢一次，防止点赞刷屏')
+                    with ui.row():
+                        switch_thanks_like_periodic_trigger_enable = ui.switch('周期性触发启用', value=config.get("thanks", "like", "periodic_trigger", "enable")).style(switch_internal_css)
+                        input_thanks_like_periodic_trigger_periodic_time_min = ui.input(label='触发周期最小值', value=config.get("thanks", "like", "periodic_trigger", "periodic_time_min"), placeholder='每隔这个周期的时间会触发n次此功能').style("width:100px;").tooltip('每隔这个周期的时间会触发n次此功能，周期时间从最大最小值之间随机生成')
+                        input_thanks_like_periodic_trigger_periodic_time_max = ui.input(label='触发周期最大值', value=config.get("thanks", "like", "periodic_trigger", "periodic_time_max"), placeholder='每隔这个周期的时间会触发n次此功能').style("width:100px;").tooltip('每隔这个周期的时间会触发n次此功能，周期时间从最大最小值之间随机生成')
+                        input_thanks_like_periodic_trigger_trigger_num_min = ui.input(label='触发次数最小值', value=config.get("thanks", "like", "periodic_trigger", "trigger_num_min"), placeholder='周期到后，会触发n次此功能').style("width:100px;").tooltip('周期到后，会触发n次此功能，次数从最大最小值之间随机生成')
+                        input_thanks_like_periodic_trigger_trigger_num_max = ui.input(label='触发次数最大值', value=config.get("thanks", "like", "periodic_trigger", "trigger_num_max"), placeholder='周期到后，会触发n次此功能').style("width:100px;").tooltip('周期到后，会触发n次此功能，次数从最大最小值之间随机生成')
                 
         if config.get("webui", "show_card", "common_config", "choose_song"): 
             with ui.card().style(card_css):
@@ -1263,7 +1296,12 @@ def build_common_config_tab(config, common, card_css, switch_internal_css, butto
 
     def save_common(config_data):
         config_data["platform"] = select_platform.value
-        config_data["room_display_id"] = input_room_display_id.value
+        file_room = read_room()
+        if file_room and (dirty_guard is None or not dirty_guard.is_dirty(input_room_display_id)):
+            # 房间号可能刚从抖音页同步过来；输入框还没刷新时不要用旧值盖掉。
+            config_data["room_display_id"] = file_room
+        else:
+            config_data["room_display_id"] = input_room_display_id.value
         config_data["chat_type"] = select_chat_type.value
         order = [field.value for field in live_models if field.value in MODEL_SLOTS]
         if len(order) != len(set(order)):
@@ -1413,6 +1451,19 @@ def build_common_config_tab(config, common, card_css, switch_internal_css, butto
                         "periodic_time_max": (input_thanks_follow_periodic_trigger_periodic_time_max, 'int'),
                         "trigger_num_min": (input_thanks_follow_periodic_trigger_trigger_num_min, 'int'),
                         "trigger_num_max": (input_thanks_follow_periodic_trigger_trigger_num_max, 'int'),
+                    }
+                },
+                "like_enable": (switch_thanks_like_enable, 'bool'),
+                "like_random": (switch_thanks_like_random, 'bool'),
+                "like_copy": (textarea_thanks_like_copy, 'textarea'),
+                "like": {
+                    "cooldown_seconds": (input_thanks_like_cooldown_seconds, 'float'),
+                    "periodic_trigger": {
+                        "enable": (switch_thanks_like_periodic_trigger_enable, 'bool'),
+                        "periodic_time_min": (input_thanks_like_periodic_trigger_periodic_time_min, 'int'),
+                        "periodic_time_max": (input_thanks_like_periodic_trigger_periodic_time_max, 'int'),
+                        "trigger_num_min": (input_thanks_like_periodic_trigger_trigger_num_min, 'int'),
+                        "trigger_num_max": (input_thanks_like_periodic_trigger_trigger_num_max, 'int'),
                     }
                 },
                 "lowest_price": (input_thanks_lowest_price, 'float')

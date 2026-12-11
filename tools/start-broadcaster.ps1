@@ -50,12 +50,12 @@ function Start-LoggedProcess($file, [string[]]$arguments, $logName) {
         -RedirectStandardError (Join-Path $out "$logName.stderr.txt")
 }
 
-function Start-PythonService([int]$port, $entry, $logName) {
+function Start-PythonService([int]$port, $entry, $logName, [string[]]$extraArguments = @()) {
     if (Test-Listening $port) {
         Write-Host "  端口 $port 已在监听，检查现有服务。"
         return
     }
-    Start-LoggedProcess $python @('-u', '-X', 'utf8', $entry) $logName
+    Start-LoggedProcess $python (@('-u', '-X', 'utf8', $entry) + $extraArguments) $logName
 }
 
 function Start-DesktopApp($displayName, [string[]]$processNames, $defaultPath) {
@@ -94,7 +94,10 @@ if ($config.platform -eq 'dydm') {
     }
 }
 
-if ($config.openai.api -eq 'http://127.0.0.1:4097/v1') {
+$modelApis = @([string]$config.openai.api) + @(
+    @($config.chatgpt.fallback_endpoints) | ForEach-Object { [string]$_.api }
+)
+if ($modelApis -contains 'http://127.0.0.1:4097/v1') {
     Invoke-Step 'OpenCode' {
         if (-not (Test-Listening 4098)) {
             $openCode = (Get-Command opencode.cmd -ErrorAction Stop).Source
@@ -107,7 +110,10 @@ if ($config.openai.api -eq 'http://127.0.0.1:4097/v1') {
             }
         }
         Start-PythonService 4097 'tools\opencode_bridge.py' 'opencode-bridge'
-        Wait-Ready { (Invoke-RestMethod 'http://127.0.0.1:4097/v1/models' -TimeoutSec 2).data.id -contains $config.chatgpt.model } 'OpenCode bridge is unavailable.'
+        Wait-Ready {
+            $bridgeModels = Invoke-RestMethod 'http://127.0.0.1:4097/v1/models' -TimeoutSec 2
+            $null -ne $bridgeModels.PSObject.Properties['data']
+        } 'OpenCode bridge is unavailable.'
     }
 }
 
@@ -139,7 +145,7 @@ Invoke-Step '抖音直播伴侣' {
 Invoke-Step 'WebUI 管理后台' {
     $webPort = [int]$config.webui.port
     $webUrl = "http://127.0.0.1:$webPort/"
-    Start-PythonService $webPort 'webui.py' 'webui'
+    Start-PythonService $webPort 'webui.py' 'webui' @('--no-browser')
     Wait-Ready { (Invoke-WebRequest $webUrl -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } "WebUI 未就绪。日志位于 $out\webui.stderr.txt"
     Start-Process $webUrl
     Write-Host "  $webUrl"

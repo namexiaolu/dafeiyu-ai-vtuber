@@ -610,6 +610,71 @@ class Common:
         
         return input_string
 
+    def is_llm_safe_username(self, username):
+        """判断昵称是否只包含小模型能稳定复写的常见字符。
+
+        qwen2.5 这类小模型遇到巴塔克字母等生僻字符时，会把它编成
+        ``markdown:`` 之类的无关文本。昵称里只要有一个字符不在常见
+        书写系统内，就改用占位符，避免模型去复写原字符。
+
+        Args:
+            username (str): 观众昵称。
+
+        Returns:
+            bool: True 表示可以直接把昵称放进提示词。
+        """
+        if not isinstance(username, str) or not username:
+            return True
+
+        safe_ranges = (
+            (0x0020, 0x007E),  # ASCII 可打印字符
+            (0x00A0, 0x024F),  # 拉丁字母扩展
+            (0x0300, 0x036F),  # 组合附加符号
+            (0x0370, 0x03FF),  # 希腊字母
+            (0x0400, 0x04FF),  # 西里尔字母
+            (0x0590, 0x05FF),  # 希伯来字母
+            (0x0600, 0x06FF),  # 阿拉伯字母
+            (0x0900, 0x097F),  # 天城文
+            (0x0E00, 0x0E7F),  # 泰文
+            (0x1100, 0x11FF),  # 韩文字母
+            (0x1D00, 0x1DBF),  # 语音扩展（ᵒ 等）
+            (0x1E00, 0x1EFF),  # 拉丁字母扩展附加
+            (0x2000, 0x206F),  # 常用标点
+            (0x2070, 0x209F),  # 上下标
+            (0x20A0, 0x20CF),  # 货币符号
+            (0x2100, 0x214F),  # 字母式符号
+            (0x2190, 0x21FF),  # 箭头
+            (0x2200, 0x22FF),  # 数学运算符
+            (0x2460, 0x24FF),  # 带圈字符
+            (0x2500, 0x257F),  # 制表符
+            (0x25A0, 0x25FF),  # 几何图形
+            (0x2600, 0x27BF),  # 杂项符号与装饰符号
+            (0x2E80, 0x2FDF),  # CJK 部首
+            (0x3000, 0x303F),  # CJK 标点
+            (0x3040, 0x30FF),  # 日文假名
+            (0x3100, 0x312F),  # 注音符号
+            (0x3130, 0x318F),  # 韩文兼容字母
+            (0x31C0, 0x31EF),  # CJK 笔画
+            (0x3200, 0x33FF),  # 带圈 CJK 与兼容字符
+            (0x3400, 0x4DBF),  # CJK 扩展 A
+            (0x4E00, 0x9FFF),  # CJK 基本区
+            (0xA000, 0xA4CF),  # 彝文
+            (0xAC00, 0xD7AF),  # 韩文音节
+            (0xF900, 0xFAFF),  # CJK 兼容汉字
+            (0xFE00, 0xFE0F),  # 变体选择符
+            (0xFE30, 0xFE4F),  # CJK 兼容形式
+            (0xFF00, 0xFFEF),  # 半角与全角字符
+            (0x1F000, 0x1FAFF),  # Emoji
+            (0x20000, 0x2FA1F),  # CJK 扩展 B 及以后
+        )
+        for char in username:
+            code = ord(char)
+            if not char.isprintable() and code != 0x200D:
+                return False
+            if not any(start <= code <= end for start, end in safe_ranges):
+                return False
+        return True
+
 
     # 将cookie数据字符串分割成键值对列表
     def parse_cookie_data(self, data_str, field_name):
